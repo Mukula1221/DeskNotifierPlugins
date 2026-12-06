@@ -12,9 +12,9 @@ public class MessageClassifierTests
         new("p1", "c1", rootId, userId, message, type, 100, false, fromWebhook, force, addedUserId, attachments ?? []);
 
     private static MessageFacts Facts(Post? post = null, string channelType = "O", bool muted = false, bool following = false, bool threadsOn = true,
-        bool watched = false, string ignoreChannelMentions = "") =>
+        bool watched = false, string ignoreChannelMentions = "", bool tooLarge = false) =>
         new(post ?? PostOf(), new Channel("c1", "t1", channelType, "town", "測試環境", 0), new ChannelMember("c1", 0, muted, ignoreChannelMentions), Ming,
-            following, threadsOn, watched ? new HashSet<string> { "c1" } : new HashSet<string>());
+            following, threadsOn, watched ? new HashSet<string> { "c1" } : new HashSet<string>(), tooLarge);
 
     private static MessageCategory? Classify(MessageFacts facts) => MessageClassifier.Classify(facts);
 
@@ -71,6 +71,34 @@ public class MessageClassifierTests
     {
         Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@channel 開會"))));
         Assert.Null(Classify(Facts(PostOf("@channel 開會"), ignoreChannelMentions: "on")));
+    }
+
+    // 筆記第 1 題：頻道成員達 1000 人時整個頻道的提及不算，@帳號照算
+    [Fact] public void ChannelWideMention_ChannelTooLarge_IsIgnored()
+    {
+        Assert.Null(Classify(Facts(PostOf("@channel 開會"), tooLarge: true)));
+        Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@channel @ming 開會"), tooLarge: true)));
+    }
+
+    [Fact] public void ChannelWideMentionDecides_OnlyWhenChannelWideIsTheOnlyMatch()
+    {
+        Assert.True(MessageClassifier.ChannelWideMentionDecides(Facts(PostOf("@all 開會"))));
+        Assert.False(MessageClassifier.ChannelWideMentionDecides(Facts(PostOf("@all @ming 開會"))));
+        Assert.False(MessageClassifier.ChannelWideMentionDecides(Facts(PostOf("開會"))));
+        Assert.False(MessageClassifier.ChannelWideMentionDecides(Facts(PostOf("@all 開會"), ignoreChannelMentions: "on")));
+    }
+
+    [Fact] public void ChannelWideMentionDecides_LooksAtAttachments()
+    {
+        var card = new PostAttachment("", "", "@here 請看", []);
+        Assert.True(MessageClassifier.ChannelWideMentionDecides(Facts(PostOf("", attachments: [card]))));
+    }
+
+    [Fact] public void MentionsMe_UsesTheSameRulesAsClassify()
+    {
+        Assert.True(MessageClassifier.MentionsMe(Facts(PostOf("@channel 開會"))));
+        Assert.False(MessageClassifier.MentionsMe(Facts(PostOf("@channel 開會"), tooLarge: true)));
+        Assert.False(MessageClassifier.MentionsMe(Facts(PostOf("@channel 開會"), muted: true, ignoreChannelMentions: "default")));
     }
 
     [Fact] public void FollowedThreadReply_IsThreadReply() =>

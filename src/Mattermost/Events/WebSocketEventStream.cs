@@ -27,10 +27,23 @@ internal sealed class WebSocketEventStream : IEventStream
 
         await foreach (var text in ReadAsync(socket, ct))
         {
-            if (ServerEventParser.Parse(text) is { } serverEvent)
+            if (ParseOrUnreadable(text) is { } serverEvent)
             {
                 yield return serverEvent;
             }
+        }
+    }
+
+    // async iterator 丟出例外就結束了，呼叫端接住也沒辦法繼續聽。所以看不懂的事件改成回傳一個事件，連線不斷
+    internal static ServerEvent? ParseOrUnreadable(string text)
+    {
+        try
+        {
+            return ServerEventParser.Parse(text);
+        }
+        catch (InvalidDataException)
+        {
+            return new UnreadableEvent();
         }
     }
 

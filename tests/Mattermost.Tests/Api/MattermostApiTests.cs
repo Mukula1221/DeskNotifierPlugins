@@ -455,6 +455,43 @@ public class MattermostApiTests
     }
 
     [Fact]
+    public async Task ChannelMemberCount_ReadsStats()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/channels/c1/stats", """{"channel_id":"c1","member_count":1200,"guest_count":0,"pinnedpost_count":0}""");
+        using var api = await SignedInAsync(handler);
+
+        Assert.Equal(1200, await api.GetChannelMemberCountAsync("c1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ChannelMemberCount_Unauthorized_Throws()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/channels/c1/stats", "{}", HttpStatusCode.Unauthorized);
+        using var api = await SignedInAsync(handler);
+
+        await Assert.ThrowsAsync<MattermostUnauthorizedException>(() => api.GetChannelMemberCountAsync("c1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ThreadPosts_FollowOrder()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/posts/r1/thread", """
+            {"order":["p2","r1"],"posts":{
+              "r1":{"id":"r1","channel_id":"c1","root_id":"","user_id":"me","message":"m","type":"","create_at":1},
+              "p2":{"id":"p2","channel_id":"c1","root_id":"r1","user_id":"u2","message":"m","type":"","create_at":2}}}
+            """);
+        using var api = await SignedInAsync(handler);
+
+        var posts = await api.GetThreadPostsAsync("r1", CancellationToken.None);
+
+        Assert.Equal(["r1", "p2"], posts.Select(p => p.Id));
+        Assert.Equal(["me", "u2"], posts.Select(p => p.UserId));
+    }
+
+    [Fact]
     public async Task Errors_NeverContainPasswordOrToken()
     {
         var failures = new List<Func<Task>>();

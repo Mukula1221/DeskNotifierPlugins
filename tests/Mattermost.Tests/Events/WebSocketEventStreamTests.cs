@@ -24,6 +24,16 @@ public class WebSocketEventStreamTests
         Assert.Equal("主機關閉了連線", ex.Message);
     }
 
+    // async iterator 丟例外就結束了，不能讓一則看不懂的事件斷掉整條連線
+    [Fact]
+    public void ParseOrUnreadable_BrokenEvent_IsUnreadableInsteadOfThrowing()
+    {
+        Assert.IsType<UnreadableEvent>(WebSocketEventStream.ParseOrUnreadable("{壞掉"));
+        Assert.IsType<UnreadableEvent>(WebSocketEventStream.ParseOrUnreadable("""{"event":"posted","data":{}}"""));
+        Assert.IsType<Hello>(WebSocketEventStream.ParseOrUnreadable("""{"event":"hello"}"""));
+        Assert.Null(WebSocketEventStream.ParseOrUnreadable("""{"event":"typing"}"""));
+    }
+
     private static (WebSocketMessageType Type, byte[] Bytes) Text(string text) => (WebSocketMessageType.Text, Encoding.UTF8.GetBytes(text));
 
     private static (WebSocketMessageType Type, byte[] Bytes) Close() => (WebSocketMessageType.Close, []);

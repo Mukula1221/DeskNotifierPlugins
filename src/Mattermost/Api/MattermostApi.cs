@@ -220,6 +220,30 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         return new ThreadState(rootId, true, Long(doc.RootElement, "last_viewed_at"));
     }
 
+    public async Task<IReadOnlyList<Post>> GetThreadPostsAsync(string rootId, CancellationToken ct)
+    {
+        // 不帶 perPage 時主機回傳整個討論串
+        using var doc = JsonDocument.Parse(await GetOkAsync($"api/v4/posts/{Uri.EscapeDataString(rootId)}/thread", ct));
+        if (!doc.RootElement.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Array
+            || !doc.RootElement.TryGetProperty("posts", out var posts) || posts.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        return [.. order.EnumerateArray()
+            .Select(o => o.GetString())
+            .Where(id => id is not null && posts.TryGetProperty(id, out _))
+            .Select(id => ParsePost(posts.GetProperty(id!)))
+            .OrderBy(p => p.CreateAt)
+            .ThenBy(p => p.Id, StringComparer.Ordinal)];
+    }
+
+    public async Task<int> GetChannelMemberCountAsync(string channelId, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(await GetOkAsync($"api/v4/channels/{Uri.EscapeDataString(channelId)}/stats", ct));
+        return (int)Long(doc.RootElement, "member_count");
+    }
+
     public async Task<bool> IsCollapsedThreadsOnAsync(CancellationToken ct)
     {
         // format=old 是 probe 在真的主機上用過的寫法

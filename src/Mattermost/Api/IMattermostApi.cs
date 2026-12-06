@@ -31,8 +31,14 @@ internal interface IMattermostApi : IDisposable
     /// </summary>
     Task<ThreadState?> GetThreadAsync(string teamId, string rootId, CancellationToken ct);
 
+    /// <summary>討論串第一則和所有回覆，舊的在前。</summary>
+    Task<IReadOnlyList<Post>> GetThreadPostsAsync(string rootId, CancellationToken ct);
+
     /// <summary>伺服器設定加使用者偏好，規則見 docs/mattermost-server-notes.md 第 3 題。</summary>
     Task<bool> IsCollapsedThreadsOnAsync(CancellationToken ct);
+
+    /// <summary>頻道成員人數。達 1000 人時 @channel、@all、@here 不算（筆記第 1 題）。</summary>
+    Task<int> GetChannelMemberCountAsync(string channelId, CancellationToken ct);
 }
 
 /// <summary>主機回 401。執行中 token 失效時會遇到，呼叫端要重新登入。</summary>

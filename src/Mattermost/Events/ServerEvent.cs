@@ -37,3 +37,6 @@ internal sealed record SettingsChanged(string? UserId) : ServerEvent;
 
 /// <summary>主機回應認證失敗。</summary>
 internal sealed record Unauthorized : ServerEvent;
+
+/// <summary>看不懂的一則事件。不帶內容，內容裡可能有訊息文字。</summary>
+internal sealed record UnreadableEvent : ServerEvent;

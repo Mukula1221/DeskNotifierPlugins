@@ -7,15 +7,16 @@ internal enum MessageCategory { Direct, Group, Mention, ThreadReply, WatchedChan
 /// <param name="IsFollowingThread">這則是回覆，而且使用者追蹤那個討論串。</param>
 /// <param name="ThreadRepliesEnabled">設定欄位「討論串有新回覆時通知」。</param>
 /// <param name="WatchedChannelIds">設定欄位「這些頻道的每則訊息都通知」。</param>
+/// <param name="ChannelTooLargeForChannelWide">頻道成員達 1000 人，@channel、@all、@here 不算（筆記第 1 題）。人數由呼叫端查。</param>
 internal sealed record MessageFacts(
     Post Post, Channel Channel, ChannelMember Member, Me Me,
     bool IsFollowingThread,
     bool ThreadRepliesEnabled,
-    IReadOnlySet<string> WatchedChannelIds);
+    IReadOnlySet<string> WatchedChannelIds,
+    bool ChannelTooLargeForChannelWide = false);
 
 /// <summary>
 /// 決定一則訊息要不要跳、歸成哪一種。順序和理由見設計文件第 6 節、docs/mattermost-server-notes.md 第 2、8 題。
-/// 頻道成員達 1000 人時 @channel 不算的限制，這裡拿不到人數，由呼叫端處理。
 /// </summary>
 internal static class MessageClassifier
 {
@@ -50,16 +51,26 @@ internal static class MessageClassifier
         return null;
     }
 
+    /// <summary>訊息和附件的文字有沒有提到自己，比對規則和 <see cref="Classify"/> 一樣。即時收到時拿來和主機的 mentions 比對。</summary>
+    internal static bool MentionsMe(MessageFacts facts) =>
+        MentionsMe(facts, ChannelWideAllowed(facts) && !facts.ChannelTooLargeForChannelWide);
+
+    /// <summary>
+    /// 只有整個頻道的提及會讓結果變成「提到你」時才是 true。呼叫端靠這個決定要不要多查一次頻道人數。
+    /// </summary>
+    internal static bool ChannelWideMentionDecides(MessageFacts facts) =>
+        ChannelWideAllowed(facts) && MentionsMe(facts, channelWideAllowed: true) && !MentionsMe(facts, channelWideAllowed: false);
+
     // 伺服器把訊息和每個附件欄位各自當一段 Markdown 解析（筆記第 1 題），所以逐段比對，不接成一個字串。
     // 接起來的話，某一段有沒關閉的程式碼圍欄，會吃掉後面的段落
-    private static bool MentionsMe(MessageFacts facts)
+    private static bool MentionsMe(MessageFacts facts, bool channelWideAllowed) =>
+        TextsToSearch(facts.Post).Any(text => MentionDetector.MentionsMe(text, facts.Me, channelWideAllowed));
+
+    private static bool ChannelWideAllowed(MessageFacts facts)
     {
-        var me = facts.Me;
         var ignoreChannelMentions = facts.Member.IgnoreChannelMentions == "on"
             || (facts.Member.IsMuted && facts.Member.IgnoreChannelMentions == "default");
-        var channelWideAllowed = me.Mentions.ChannelWideCounts && !ignoreChannelMentions;
-
-        return TextsToSearch(facts.Post).Any(text => MentionDetector.MentionsMe(text, me, channelWideAllowed));
+        return facts.Me.Mentions.ChannelWideCounts && !ignoreChannelMentions;
     }
 
     // 附件的 fallback 是給不支援卡片的用戶端看的替代文字，伺服器不比對
