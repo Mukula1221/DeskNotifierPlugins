@@ -340,7 +340,7 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         return new ChannelMember(Str(member, "channel_id"), Long(member, "last_viewed_at"), Str(notify, "mark_unread") == "mention", Str(notify, "ignore_channel_mentions"));
     }
 
-    private static Post ParsePost(JsonElement post)
+    internal static Post ParsePost(JsonElement post)
     {
         var props = post.ValueKind == JsonValueKind.Object && post.TryGetProperty("props", out var p) ? p : default;
         return new Post(Str(post, "id"), Str(post, "channel_id"), Str(post, "root_id"), Str(post, "user_id"), Str(post, "message"), Str(post, "type"), Long(post, "create_at"),
