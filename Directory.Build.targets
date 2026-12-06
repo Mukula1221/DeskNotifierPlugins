@@ -1,0 +1,13 @@
+<Project InitialTargets="FindSiblingRepos">
+  <!--
+    少了旁邊的 desk-notifier 或 deskkit，會有幾十個「找不到類型」的錯誤，看不出真正的原因，所以在還原套件之前就停下來。
+    不改成從 nuget.org 安裝：那裡的 DeskKit 不是我們的。
+  -->
+  <Target Name="FindSiblingRepos">
+    <ItemGroup>
+      <MissingSibling Include="desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" Condition="!Exists('$(MSBuildThisFileDirectory)../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj')" />
+      <MissingSibling Include="deskkit/src/DeskKit.Forms/DeskKit.Forms.csproj" Condition="!Exists('$(MSBuildThisFileDirectory)../deskkit/src/DeskKit.Forms/DeskKit.Forms.csproj')" />
+    </ItemGroup>
+    <Error Condition="'@(MissingSibling)' != ''" Text="找不到 @(MissingSibling, '、')。desk-notifier 和 deskkit 這兩個資料夾，要和 desk-notifier-plugins 放在同一層，而且要是新的版本。" />
+  </Target>
+</Project>

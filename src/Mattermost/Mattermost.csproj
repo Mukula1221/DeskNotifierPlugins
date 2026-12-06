@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 沒有設 AssemblyName：打包指令要求專案名稱等於主檔名稱，所以編出來是 Mattermost.dll -->
+    <RootNamespace>DeskNotifier.Plugins.Mattermost</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
+    <InternalsVisibleTo Include="Mattermost.Tests" />
+  </ItemGroup>
+</Project>

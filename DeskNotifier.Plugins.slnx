@@ -1,0 +1,16 @@
+<Solution>
+  <!-- 不在這裡的專案，編譯 Release 時還是會用 Debug。插件參考到新的專案就要加進來 -->
+  <Folder Name="/deskkit/">
+    <Project Path="../deskkit/src/DeskKit.Forms/DeskKit.Forms.csproj" />
+  </Folder>
+  <Folder Name="/desk-notifier/">
+    <Project Path="../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
+    <Project Path="../desk-notifier/src/DeskNotifier.PluginSdk.Testing/DeskNotifier.PluginSdk.Testing.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Mattermost/Mattermost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mattermost.Tests/Mattermost.Tests.csproj" />
+  </Folder>
+</Solution>
