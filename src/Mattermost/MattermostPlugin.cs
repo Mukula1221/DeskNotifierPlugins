@@ -1,4 +1,6 @@
+using System.Globalization;
 using DeskKit.Forms;
+using DeskNotifier.Plugins.Mattermost.Api;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mattermost;
@@ -6,6 +8,16 @@ namespace DeskNotifier.Plugins.Mattermost;
 /// <summary>Mattermost 有人私訊、提到你，或回覆你追蹤的討論串時跳通知。</summary>
 public sealed class MattermostPlugin : INotifierPlugin
 {
+    private readonly Func<HttpMessageHandler> _createHandler;
+
+    /// <summary>主程式建立插件時不會給參數，所以一定要有這一個。</summary>
+    public MattermostPlugin() : this(CreateHandler)
+    {
+    }
+
+    /// <summary>測試用，把真的連線換成假的。每次連線都會呼叫一次，連線結束時會一起 Dispose。</summary>
+    internal MattermostPlugin(Func<HttpMessageHandler> createHandler) => _createHandler = createHandler;
+
     /// <inheritdoc />
     public PluginInfo Info { get; } = new(
         "mattermost", "Mattermost", "Mattermost 有人私訊你、提到你，或回覆你追蹤的討論串時跳通知。",
@@ -26,12 +38,80 @@ public sealed class MattermostPlugin : INotifierPlugin
     ];
 
     /// <inheritdoc />
-    public Task TestConnectionAsync(FieldValues values, CancellationToken ct) => throw new NotImplementedException();
+    public async Task TestConnectionAsync(FieldValues values, CancellationToken ct) =>
+        await UseSignedInAsync(values, (api, token) => api.GetMeAsync(token), ct);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<FieldChoice>> LoadChoicesAsync(string fieldKey, FieldValues values, CancellationToken ct) =>
-        throw new NotImplementedException();
+    public async Task<IReadOnlyList<FieldChoice>> LoadChoicesAsync(string fieldKey, FieldValues values, CancellationToken ct)
+    {
+        if (fieldKey != "channels") throw new ArgumentException($"欄位 {fieldKey} 沒有選項可以載入。", nameof(fieldKey));
+
+        return await UseSignedInAsync(values, ListChannelChoicesAsync, ct);
+    }
 
     /// <inheritdoc />
     public Task RunAsync(IPluginContext context, CancellationToken ct) => throw new NotImplementedException();
+
+    // 不跟著轉址，不然密碼會被送到使用者沒輸入過的網址
+    private static HttpMessageHandler CreateHandler() => new HttpClientHandler { AllowAutoRedirect = false };
+
+    private static async Task<IReadOnlyList<FieldChoice>> ListChannelChoicesAsync(IMattermostApi api, CancellationToken ct)
+    {
+        var channels = (await api.GetMyChannelsAsync(ct)).Where(c => c.Type is "O" or "P").ToList();
+
+        // 只有「同名而且在不同團隊」才要加團隊名稱，不然每個選項都多一段字
+        var duplicated = channels.GroupBy(c => c.DisplayName)
+            .Where(g => g.Select(c => c.TeamId).Distinct().Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet();
+        var teams = duplicated.Count > 0 ? (await api.GetTeamsAsync(ct)).ToDictionary(t => t.Id) : [];
+
+        string TeamLabel(Channel channel) =>
+            duplicated.Contains(channel.DisplayName) && teams.TryGetValue(channel.TeamId, out var team)
+                ? (team.DisplayName.Length > 0 ? team.DisplayName : team.Name)
+                : "";
+
+        var comparer = StringComparer.Create(CultureInfo.GetCultureInfo("zh-TW"), ignoreCase: true);
+        return
+        [
+            .. channels
+                .Select(c => (Channel: c, Team: TeamLabel(c)))
+                .OrderBy(x => x.Channel.DisplayName, comparer)
+                .ThenBy(x => x.Team, comparer)
+                .Select(x => new FieldChoice(x.Channel.Id, x.Team.Length > 0 ? $"{x.Channel.DisplayName}（{x.Team}）" : x.Channel.DisplayName)),
+        ];
+    }
+
+    // 只登入、做一件事、登出。不連 WebSocket，也不留 token
+    private async Task<T> UseSignedInAsync<T>(FieldValues values, Func<IMattermostApi, CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        using var api = await MattermostApiFactory.ConnectAsync(values.Url("server"), _createHandler(), ct);
+        await api.SignInAsync(values.Text("account"), values.Secret("password") ?? "", ct);
+
+        T result;
+        try
+        {
+            result = await action(api, ct);
+        }
+        catch
+        {
+            await TrySignOutAsync(api, ct);
+            throw;
+        }
+
+        await api.SignOutAsync(ct);
+        return result;
+    }
+
+    // 登出失敗不能蓋掉原本的錯誤，使用者要看到的是原本那個
+    private static async Task TrySignOutAsync(IMattermostApi api, CancellationToken ct)
+    {
+        try
+        {
+            await api.SignOutAsync(ct);
+        }
+        catch (Exception ex) when (ex is PluginUnreachableException or MattermostUnauthorizedException or OperationCanceledException)
+        {
+        }
+    }
 }
