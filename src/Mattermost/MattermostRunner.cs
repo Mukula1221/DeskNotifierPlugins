@@ -293,7 +293,8 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     {
         foreach (var entry in _checkpoint!.Unread.ToList())
         {
-            if (await IsViewedAsync(entry.ChannelId, entry.RootId, entry.CreateAt, threads, ct))
+            // 已經退出或被移出的頻道查不到已讀時間，查討論串也可能被拒。留著永遠收不回，所以直接收回、不問主機
+            if (!_members.ContainsKey(entry.ChannelId) || await IsViewedAsync(entry.ChannelId, entry.RootId, entry.CreateAt, threads, ct))
             {
                 _context.MarkRead(entry.PostId);
                 _checkpoint = _checkpoint.WithoutUnread(entry.PostId);

@@ -46,6 +46,9 @@ internal sealed class FakeMattermostApi : IMattermostApi
     /// <summary>這些呼叫（寫法同 <see cref="Calls"/>）不管 token 對不對都回 401。</summary>
     public HashSet<string> AlwaysUnauthorized { get; } = [];
 
+    /// <summary>這些呼叫（寫法同 <see cref="Calls"/>）丟指定的例外，像斷網或主機拒絕。</summary>
+    public Dictionary<string, Exception> Errors { get; } = [];
+
     public Exception? SignOutError { get; set; }
 
     public bool IsDisposed { get; private set; }
@@ -133,6 +136,8 @@ internal sealed class FakeMattermostApi : IMattermostApi
         {
             if (Token is null || !_validTokens.Contains(Token) || AlwaysUnauthorized.Contains(call)) throw new MattermostUnauthorizedException();
         }
+
+        if (Errors.TryGetValue(call, out var error)) throw error;
 
         return Task.FromResult(answer());
     }

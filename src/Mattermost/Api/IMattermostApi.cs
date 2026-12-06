@@ -26,7 +26,7 @@ internal interface IMattermostApi : IDisposable
     Task<User> GetUserAsync(string userId, CancellationToken ct);
 
     /// <summary>
-    /// 自己追蹤這個討論串時回傳狀態，主機回 404（沒有追蹤或沒有這個討論串）時回傳 null。
+    /// 自己追蹤這個討論串時回傳狀態，主機回 404（沒有追蹤或沒有這個討論串）或 403（可能是已經不在那個頻道）時回傳 null。
     /// 私訊、群組私訊的討論串沒有團隊，<paramref name="teamId"/> 傳使用者加入的任一個團隊即可，主機不檢查。
     /// </summary>
     Task<ThreadState?> GetThreadAsync(string teamId, string rootId, CancellationToken ct);

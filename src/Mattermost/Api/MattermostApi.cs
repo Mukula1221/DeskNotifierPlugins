@@ -209,7 +209,8 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
     {
         var path = $"api/v4/users/me/teams/{Uri.EscapeDataString(teamId)}/threads/{Uri.EscapeDataString(rootId)}";
         var reply = await SendAsync(HttpMethod.Get, path, null, authorized: true, ct);
-        if (reply.Status == HttpStatusCode.NotFound)
+        // 已經不在那個頻道時可能回 403（未查證），和沒追蹤一樣當成查不到，呼叫端會改看頻道
+        if (reply.Status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
         {
             return null;
         }

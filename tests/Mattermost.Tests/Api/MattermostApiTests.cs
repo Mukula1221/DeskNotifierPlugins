@@ -423,6 +423,17 @@ public class MattermostApiTests
         Assert.Null(await api.GetThreadAsync("t1", "r1", CancellationToken.None));
     }
 
+    // 已經不在那個頻道時主機可能回 403，當成查不到，讓呼叫端改看頻道
+    [Fact]
+    public async Task Thread_Forbidden_IsNull()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/users/me/teams/t1/threads/r1", "{}", HttpStatusCode.Forbidden);
+        using var api = await SignedInAsync(handler);
+
+        Assert.Null(await api.GetThreadAsync("t1", "r1", CancellationToken.None));
+    }
+
     [Theory]
     [InlineData("always_on", null, true)]
     [InlineData("disabled", null, false)]

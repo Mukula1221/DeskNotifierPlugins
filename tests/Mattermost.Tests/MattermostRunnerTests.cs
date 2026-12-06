@@ -652,6 +652,24 @@ public class MattermostRunnerTests
         Assert.Equal(["MarkRead p2"], run.Context.Calls.Where(c => c.StartsWith("MarkRead")));
     }
 
+    // 退出的頻道查不到成員資料，查討論串也可能被拒。留著的話永遠收不回，而且每次重連都卡在同一則
+    [Fact]
+    public async Task Restart_LeftChannel_MarksReadWithoutAsking()
+    {
+        await using var run = new Harness();
+        run.Api.CollapsedThreads = true;
+        run.Api.Channels.Add(Chan("c1", "O", T - 90_000));
+        run.Api.Members.Add(new ChannelMember("c1", T - 90_000, false, ""));
+        run.Api.Errors["GetThread t1 r1"] = new PluginUnreachableException("主機拒絕了要求（HTTP 403）");
+
+        await run.StartCaughtUpAsync(CheckpointAt(T - 60_000,
+            new UnreadEntry("p1", "gone", "r1", T - 60_000), new UnreadEntry("p2", "gone", "", T - 60_000), new UnreadEntry("p3", "c1", "", T - 60_000)));
+
+        Assert.Equal(["MarkRead p1", "MarkRead p2"], run.Context.Calls.Where(c => c.StartsWith("MarkRead")));
+        Assert.DoesNotContain(run.Api.Calls, c => c.StartsWith("GetThread"));
+        Assert.Equal(CheckpointAt(T - 60_000, new UnreadEntry("p3", "c1", "", T - 60_000)), run.Context.Checkpoint);
+    }
+
     // 登入、token、停止
 
     [Fact]
