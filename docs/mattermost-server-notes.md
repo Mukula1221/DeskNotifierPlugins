@@ -37,7 +37,7 @@
 
 6. **`@channel`、`@all`、`@here` 還有三個伺服器條件。** 頻道成員人數大於或等於 `MaxNotificationsPerChannel`（預設 1000）時不算。發文的人在這個頻道沒有 `use_channel_mentions` 權限時不算。修改頻道標題、頻道用途的系統訊息裡的不算（系統訊息本來就不跳，不影響）。詳見第 1 題。
 7. **靜音頻道裡的 `@channel` 預設不算。** 頻道成員的 `ignore_channel_mentions` 是 `"default"`、而且 `mark_unread` 是 `"mention"`（靜音）時，伺服器把整個頻道的提及當成忽略。靜音頻道本來就不跳，所以只影響「拿 `mentions` 名單比對」的 log。
-8. **比對規則的細節。** `first_name` 要分大小寫，`mention_keys` 不分。中文、日文、韓文這類非 ASCII 的關鍵字用「字串包含」比對，不看字的邊界。`@帳號` 後面直接接中文（例如 `@ming請看`）不算。網址、表情符號 `:smile:`、連結的網址和標題裡的字不算。訊息附件（attachment）的 `pretext`、`text` 和欄位值裡的字也要算。完整規則見第 1 題。
+8. **比對規則的細節。** `first_name` 的大小寫看名字本身：名字全小寫時不分大小寫，名字裡有大寫時要完全相同才算。`mention_keys` 不分大小寫。中文、日文、韓文這類非 ASCII 的關鍵字用「字串包含」比對，不看字的邊界。`@帳號` 後面直接接中文（例如 `@ming請看`）不算。網址、表情符號 `:smile:`、連結的網址和標題裡的字不算。訊息附件（attachment）的 `pretext`、`text` 和欄位值裡的字也要算。完整規則見第 1 題。
 9. **伺服器的 `mentions` 名單不只是「提到你」。** 群組私訊的每一則都列全部成員。私訊列對方。沒開收合回覆的使用者，`comments` 設定會讓討論串回覆也列進去。有人把你加進頻道的系統訊息也列進去。拿 `mentions` 和插件判斷比對時，要先排除這幾種，不然 log 會一直報不一致。
 10. **刪掉討論串的第一則，回覆會一起被刪，但只推一個 `post_deleted`。** 收到 `post_deleted` 而且被刪的那則 `root_id` 是空字串時，要連這個討論串裡回覆的通知一起收回。詳見第 5 題。
 11. **收合回覆開著時，討論串回覆的通知要看 `desktop_threads`，不是 `comments`。** 設計文件第 7 節的理由寫「`comments` 在 Mattermost 的預設值可能是不通知」。查證結果：`comments` 預設是 `"never"`（不通知），但 `comments` 只在沒開收合回覆時有作用。11.9.1 的收合回覆預設是 `always_on`，這時網頁版看的是 `desktop_threads`，預設 `"all"`。設計的決定（只看插件的開關）不用改，只是理由要更正。
@@ -125,7 +125,7 @@
 |---|---|---|
 | `"@" + 帳號名稱` | 一定加 | 轉小寫存，比對時不分大小寫 |
 | `notify_props.mention_keys` 的每一個 | 用逗號切開、去掉前後空白、跳過空字串 | 轉小寫存，比對時不分大小寫 |
-| `first_name`（名字原樣） | `notify_props.first_name` 是 `"true"` 而且名字不是空的 | 分大小寫 |
+| `first_name`（名字原樣） | `notify_props.first_name` 是 `"true"` 而且名字不是空的 | 名字全小寫時不分大小寫，名字有大寫時要完全相同才算（`mention_keywords.go:66-69`、`mention_parser_standard.go:117-126`） |
 | `@channel`、`@all` | 見下面「整個頻道的提及」 | 不分大小寫 |
 | `@here` | 同上，再加上自己當下狀態是 `online` | 不分大小寫 |
 
@@ -201,7 +201,7 @@
 | `` `@here` ``、`:@here:` | `@here` | 不算 | `notification_test.go:1474`、`:1483` |
 | 附件的 `text`、`pretext` 寫 `@user2` | `@user2` | 算 | `notification_test.go:1331` |
 
-使用者設定的例子（`notification_test.go:1616-1740`）：帳號 `User`、`mention_keys` 是 `"User,@User,MENTION"` 時，關鍵字是 `user`、`@user`、`mention` 三個。`first_name` 是 `"true"`、名字是 `First` 時，關鍵字是 `@user` 和 `First`（分大小寫）。
+使用者設定的例子（`notification_test.go:1616-1740`）：帳號 `User`、`mention_keys` 是 `"User,@User,MENTION"` 時，關鍵字是 `user`、`@user`、`mention` 三個。`first_name` 是 `"true"`、名字是 `First` 時，關鍵字是 `@user` 和 `First`。`First` 有大寫，所以訊息要寫 `First` 才算。
 
 下面幾個是照規則推算的，測試裡沒有【推論】：
 
@@ -211,7 +211,8 @@
 | `@ming的報告` | 帳號 `ming` | 不算 | 中文是字母，整串 `@ming的報告` 是一個字，`@` 開頭不再切 |
 | `@ming，請看` | 帳號 `ming` | 算 | 全形逗號不是字母，是分隔符號 |
 | `請小明看一下` | `first_name` 開、名字 `小明` | 算 | 非 ASCII 關鍵字用「包含」比對 |
-| `Ming please` | `first_name` 開、名字 `ming` | 不算 | 名字分大小寫 |
+| `ming please` | `first_name` 開、名字 `Ming` | 不算 | 名字有大寫，伺服器先拿 `ming` 比、再拿原樣 `ming` 比，都不等於 `Ming` |
+| `Ming please` | `first_name` 開、名字 `ming` | 算 | 名字全小寫，伺服器先把字轉成小寫 `ming` 再比，比中 |
 | `project x 上線了` | `mention_keys` 是 `project x` | 不算 | 含空白的關鍵字永遠比不中，因為字先被空白切開 |
 
 ### 對插件的影響
