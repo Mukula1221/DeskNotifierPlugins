@@ -17,6 +17,11 @@ internal sealed class FakeEventStream : IEventStream
     /// <summary>第幾次連線（從 0 開始）一連上就送的事件。</summary>
     public Func<int, IEnumerable<ServerEvent>> OnConnect { get; set; } = _ => [new Hello()];
 
+    /// <summary>
+    /// 用這個 token 連上的連線還收不收得到事件。回 false 的連線不再送事件、也不斷線，留給別條連線送，像主機撤銷了這個登入。
+    /// </summary>
+    public Func<string, bool> Delivers { get; set; } = _ => true;
+
     /// <summary>每次連線用的 token，依照順序。</summary>
     public IReadOnlyList<string> Tokens
     {
@@ -47,8 +52,10 @@ internal sealed class FakeEventStream : IEventStream
 
         while (true)
         {
-            var next = await _queue.Reader.ReadAsync(ct);
-            yield return next();
+            // 先等有事件再看能不能送，不能送的不要拿走，不然別條連線就收不到了
+            await _queue.Reader.WaitToReadAsync(ct);
+            if (!Delivers(token)) await Task.Delay(Timeout.Infinite, ct);
+            if (_queue.Reader.TryRead(out var next)) yield return next();
         }
     }
 }

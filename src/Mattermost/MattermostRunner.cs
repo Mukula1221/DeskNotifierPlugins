@@ -27,6 +27,9 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     // 主程式最多等 10 秒，登出不能把時間用完
     private static readonly TimeSpan SignOutLimit = TimeSpan.FromSeconds(3);
 
+    // 撤銷登入後舊連線可能不再推事件，沒事件就不會呼叫 REST、發現不了 token 失效，所以閒置這麼久就主動確認一次
+    private static readonly TimeSpan IdleCheckAfter = TimeSpan.FromMinutes(5);
+
     // 補漏和即時都會收到同一則，處理過的不再處理
     private readonly HashSet<string> _handled = [];
     private readonly Dictionary<string, User> _users = [];
@@ -61,7 +64,14 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             var rejectedBeforeHello = false;
             while (true)
             {
-                var gotHello = await ListenUntilRejectedAsync(ct);
+                var end = await ListenAsync(ct);
+                if (end == ListenEnd.SignedInAgain)
+                {
+                    rejectedBeforeHello = false;
+                    continue;
+                }
+
+                var gotHello = end == ListenEnd.RejectedAfterHello;
                 // 用密碼重新登入後，新的 token 連線還是被拒，不要一直重試
                 if (!gotHello && rejectedBeforeHello) throw new PluginSignInException(WrongPassword);
 
@@ -150,21 +160,21 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         }
     }
 
-    /// <summary>連上、補漏，接著處理即時事件，直到主機拒絕連線的認證。</summary>
-    /// <returns>被拒絕之前有沒有收到 <see cref="Hello"/>。</returns>
-    private async Task<bool> ListenUntilRejectedAsync(CancellationToken ct)
+    /// <summary>連上、補漏，接著處理即時事件，直到主機拒絕連線的認證，或 REST 那邊已經換了新的 token。</summary>
+    private async Task<ListenEnd> ListenAsync(CancellationToken ct)
     {
         // 補漏的時候也要一直讀，不然 VPN 斷線偵測會逾時，主機也可能因為送不出去而踢掉連線。收到的先放著，補完再處理
         var queue = System.Threading.Channels.Channel.CreateUnbounded<ServerEvent>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pump = PumpAsync(api.Token!, queue.Writer, stop.Token);
+        var streamToken = api.Token!;
+        var pump = PumpAsync(streamToken, queue.Writer, stop.Token);
         try
         {
             var early = new List<ServerEvent>();
             while (true)
             {
                 var next = await queue.Reader.ReadAsync(ct);
-                if (next is Unauthorized) return false;
+                if (next is Unauthorized) return ListenEnd.RejectedBeforeHello;
                 if (next is Hello) break;
                 if (next is StreamFailed failed) throw Translate(failed.Error);
                 early.Add(next);
@@ -173,18 +183,50 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             _context.ReportConnected();
             await CatchUpAsync(ct);
 
-            foreach (var serverEvent in early) await HandleAsync(serverEvent, ct);
+            // CallAsync 重新登入只換了 REST 的 token。主機撤銷舊登入後，舊連線可能不斷線、只是不再推事件（未查證），所以要用新的 token 重連
+            // 佇列裡還沒處理的直接丟掉：重連後的補漏會找回來，已經處理過的有 _handled 擋
+            if (api.Token != streamToken) return ListenEnd.SignedInAgain;
+            foreach (var serverEvent in early)
+            {
+                await HandleAsync(serverEvent, ct);
+                if (api.Token != streamToken) return ListenEnd.SignedInAgain;
+            }
+
             while (true)
             {
-                var next = await queue.Reader.ReadAsync(ct);
-                if (next is Unauthorized) return true;
-                await HandleAsync(next, ct);
+                if (await ReadOrIdleAsync(queue.Reader, ct) is { } next)
+                {
+                    if (next is Unauthorized) return ListenEnd.RejectedAfterHello;
+                    await HandleAsync(next, ct);
+                }
+                else
+                {
+                    await CallAsync(api.GetMeAsync, ct);
+                }
+
+                if (api.Token != streamToken) return ListenEnd.SignedInAgain;
             }
         }
         finally
         {
             await stop.CancelAsync();
             await pump;
+        }
+    }
+
+    /// <returns>下一個事件。超過 <see cref="IdleCheckAfter"/> 都沒有事件時回傳 null。</returns>
+    private async Task<ServerEvent?> ReadOrIdleAsync(ChannelReader<ServerEvent> reader, CancellationToken ct)
+    {
+        using var idle = new CancellationTokenSource(IdleCheckAfter, time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, idle.Token);
+        try
+        {
+            // 取消 Channel 的 ReadAsync 不會拿走事件，下次讀還在
+            return await reader.ReadAsync(either.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
         }
     }
 
@@ -526,6 +568,18 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         var result = new Dictionary<string, T>();
         foreach (var item in items) result[key(item)] = item;
         return result;
+    }
+
+    private enum ListenEnd
+    {
+        /// <summary>還沒收到 <see cref="Hello"/> 就被拒絕。</summary>
+        RejectedBeforeHello,
+
+        /// <summary>收到 <see cref="Hello"/> 之後才被拒絕。</summary>
+        RejectedAfterHello,
+
+        /// <summary>REST 回 401 時已經用密碼重新登入，要用新的 token 重連。</summary>
+        SignedInAgain,
     }
 
     /// <summary>事件串流斷了。放進佇列，等主迴圈讀到才丟出去，事件的順序才不會亂。</summary>

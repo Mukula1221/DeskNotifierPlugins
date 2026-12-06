@@ -748,6 +748,58 @@ public class MattermostRunnerTests
         Assert.Equal(2, run.Api.Calls.Count(c => c == "GetThread t1 r1"));
     }
 
+    // 主機撤銷登入時舊連線不斷線、只是不再推事件，重新登入後要用新的 token 重連
+    [Fact]
+    public async Task Unauthorized_MidRun_ReconnectsWithNewToken()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync();
+        var old = run.Api.Token!;
+
+        run.Api.ExpireTokens();
+        // 查 p1 的寄件人時才發現 token 失效
+        run.Events.Push(Live(PostOf("p1", "d1", T + 1000), "D"));
+        await run.Context.WaitForAsync(c => c.Contains("Publish p1"));
+
+        run.Events.Delivers = token => token != old;
+        run.Events.Push(Live(PostOf("p2", "d1", T + 2000), "D"));
+        await run.Context.WaitForAsync(c => c.Contains("Publish p2"));
+
+        Assert.Equal([old, run.Api.Token!], run.Events.Tokens);
+        Assert.Equal(2, run.Api.SignInCount);
+        Assert.Single(run.Context.Items, i => i.Id == "p1");
+    }
+
+    [Fact]
+    public async Task Idle_FiveMinutesWithoutEvents_ChecksToken()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync();
+        await run.SettleAsync();
+
+        run.Time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+        await run.SettleAsync();
+        Assert.DoesNotContain("GetMe", run.Api.Calls);
+
+        await run.AdvanceUntilAsync(() => run.Api.Calls.Contains("GetMe"));
+    }
+
+    [Fact]
+    public async Task Idle_TokenRevoked_SignsInAgainAndReconnects()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync();
+        var old = run.Api.Token!;
+
+        run.Api.ExpireTokens();
+        run.Events.Delivers = token => token != old;
+        run.Events.Push(Live(PostOf("p1", "d1", T + 1000), "D"));
+        await run.AdvanceUntilAsync(() => run.Context.Calls.Contains("Publish p1"));
+
+        Assert.Equal([old, run.Api.Token!], run.Events.Tokens);
+        Assert.Equal(2, run.Api.SignInCount);
+    }
+
     [Fact]
     public async Task ConnectionRejected_ReSignsInAndReconnects()
     {
@@ -927,6 +979,18 @@ public class MattermostRunnerTests
             var at = T + 1_000_000 + ++_sentinel;
             Events.Push(Live(PostOf($"sentinel{_sentinel}", "c1", at, userId: "me")));
             await Context.WaitForAsync(c => c.Any(x => x.StartsWith("SaveCheckpoint") && x.Contains($"\"last\":{at}")));
+        }
+
+        // runner 可能還沒開始計時，所以每次推 5 分鐘、等一下再看，直到條件成立
+        public async Task AdvanceUntilAsync(Func<bool> done)
+        {
+            for (var i = 0; i < 100 && !done(); i++)
+            {
+                Time.Advance(TimeSpan.FromMinutes(5));
+                await Task.Delay(20);
+            }
+
+            Assert.True(done());
         }
 
         public async Task StopAsync()
