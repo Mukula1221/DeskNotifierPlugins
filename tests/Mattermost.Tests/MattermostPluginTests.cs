@@ -136,7 +136,7 @@ public class MattermostPluginTests
         Assert.Empty(handler.Requests);
     }
 
-    // 執行用的假主機：一個私訊頻道，裡面有一則會跳的私訊和一則自己發的訊息。時間是 FakeTimeProvider 的現在之後，第二次執行才補得到
+    // 執行用的假主機：一個私訊頻道，第一次執行之後才有一則會跳的私訊和一則自己發的訊息，第二次執行才補得到
     private static readonly DateTimeOffset Now = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
     private const string HiddenText = "不能出現的訊息內容-789";
 
@@ -146,7 +146,12 @@ public class MattermostPluginTests
         var handler = Server();
         handler.On("GET", "/api/v4/config/client", """{"CollapsedThreads":"always_on"}""");
         handler.On("GET", "/api/v4/users/me/channel_members", """[{"channel_id":"d1","last_viewed_at":0,"notify_props":{}}]""");
-        handler.On("GET", "/api/v4/users/me/channels", $$"""[{"id":"d1","team_id":"","type":"D","display_name":"","last_post_at":{{at}}}]""");
+        // 每次執行補漏前都先讀一次 config/client。只讀過一次就是第一次執行，那時兩則訊息還沒發
+        handler.On("GET", "/api/v4/users/me/channels", _ =>
+        {
+            var lastPostAt = handler.Requests.Count(r => r.Path == "/api/v4/config/client") <= 1 ? at - 1000 : at + 1;
+            return FakeHttpHandler.Reply($$"""[{"id":"d1","team_id":"","type":"D","display_name":"","last_post_at":{{lastPostAt}}}]""");
+        });
         handler.On("GET", "/api/v4/users/me/teams", """[{"id":"t1","name":"team-a"}]""");
         handler.On("GET", "/api/v4/users/u2", """{"id":"u2","username":"hua"}""");
         handler.On("GET", "/api/v4/channels/d1/posts", $$$"""

@@ -144,7 +144,8 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             }
             catch (MattermostUnauthorizedException)
             {
-                throw new PluginSignInException(WrongPassword);
+                // 密碼剛剛才登入成功，這次的 401 和密碼無關，不能讓主程式以為密碼錯了而停止重試
+                throw new PluginUnreachableException("主機拒絕了要求（HTTP 401）");
             }
         }
     }
@@ -226,18 +227,20 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         _channels = ToDictionary(await CallAsync(api.GetMyChannelsAsync, ct), c => c.Id);
         _teams = await CallAsync(api.GetTeamsAsync, ct);
 
+        // 頻道清單是 Hello 之後才查的，比清單裡最新一則還新的訊息一定也在佇列裡。用伺服器的時間，不受本機時鐘快慢影響
+        var newestInSnapshot = _channels.Count > 0 ? _channels.Values.Max(c => c.LastPostAt) : (long?)null;
         var now = time.GetUtcNow().ToUnixTimeMilliseconds();
         if (_checkpoint is null)
         {
-            // 第一次從現在開始算，原本就沒讀的舊訊息不跳（設計文件第 6 節第 5 條）
-            _checkpoint = new Checkpoint(now, []);
+            // 第一次從現在開始算，原本就沒讀的舊訊息不跳（設計文件第 6 節第 5 條）。一個頻道都沒有時只能用本機時間
+            _checkpoint = new Checkpoint(newestInSnapshot ?? now, []);
         }
         else
         {
             // 補漏期間討論串的已讀時間不會變，同一串只查一次
             var threads = new Dictionary<string, ThreadState?>();
             await MarkPreviouslySentAsReadAsync(threads, ct);
-            await PublishMissedAsync(now, threads, ct);
+            await PublishMissedAsync(now, newestInSnapshot ?? long.MinValue, threads, ct);
         }
 
         _context.SaveCheckpoint(_checkpoint.Serialize());
@@ -256,7 +259,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         }
     }
 
-    private async Task PublishMissedAsync(long now, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    private async Task PublishMissedAsync(long now, long newestInSnapshot, Dictionary<string, ThreadState?> threads, CancellationToken ct)
     {
         var since = Math.Max(_checkpoint!.LastPostAt, now - (long)CatchUpLimit.TotalMilliseconds);
         var newest = _checkpoint.LastPostAt;
@@ -265,7 +268,9 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         {
             foreach (var post in await CallAsync(t => api.GetPostsSinceAsync(channel.Id, since, t), ct))
             {
-                newest = Math.Max(newest, post.CreateAt);
+                // 比頻道清單新的訊息，別的頻道可能也有同時間的還在佇列裡沒處理。checkpoint 推過去的話，處理到一半中斷，
+                // 下次補漏就不會查那個頻道，那則永遠漏掉。這種留給佇列處理時再推，寧可下次重送（主程式會擋掉重複的）
+                if (post.CreateAt <= newestInSnapshot) newest = Math.Max(newest, post.CreateAt);
                 if (!_handled.Add(post.Id)) continue;
                 if (await IsViewedAsync(channel.Id, post.RootId, post.CreateAt, threads, ct)) continue;
 
@@ -321,7 +326,17 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     {
         var post = posted.Post;
         if (IsMine(post)) _participated[post.RootId.Length > 0 ? post.RootId : post.Id] = true;
-        if (!_handled.Add(post.Id)) return;
+        if (!_handled.Add(post.Id))
+        {
+            // 補漏處理過、但比頻道清單新的訊息，補漏沒把 checkpoint 推過去，輪到它時才推
+            if (post.CreateAt > _checkpoint!.LastPostAt)
+            {
+                _checkpoint = _checkpoint with { LastPostAt = post.CreateAt };
+                _context.SaveCheckpoint(_checkpoint.Serialize());
+            }
+
+            return;
+        }
 
         var channel = ChannelOf(posted);
         var facts = await FactsAsync(post, channel, posted.Followers, [], ct);
@@ -370,11 +385,12 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         _context.SaveCheckpoint(_checkpoint.Serialize());
     }
 
-    // 有頻道就是那個頻道的討論串，沒有就是整個團隊（筆記第 3 題的表）
+    // 有頻道就是那個頻道的討論串，沒有就是整個團隊（筆記第 3 題的表）。
+    // 團隊範圍也包含私訊、群組私訊：主機 MarkAllAsReadByTeam 的條件是 ThreadTeamId = 團隊 OR ThreadTeamId = ''
     private bool IsInScope(AllThreadsViewed all, string channelId) =>
         all.ChannelId.Length > 0
             ? channelId == all.ChannelId
-            : all.TeamId.Length > 0 && _channels.TryGetValue(channelId, out var channel) && channel.TeamId == all.TeamId;
+            : all.TeamId.Length > 0 && _channels.TryGetValue(channelId, out var channel) && (channel.TeamId == all.TeamId || channel.TeamId.Length == 0);
 
     private async Task PublishAsync(Post post, Channel channel, MessageCategory category, string? senderFallback, bool isCatchUp, CancellationToken ct)
     {

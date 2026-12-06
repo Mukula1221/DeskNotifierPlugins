@@ -43,6 +43,9 @@ internal sealed class FakeMattermostApi : IMattermostApi
     /// <summary>密碼登入一律被拒，像密碼被改掉。</summary>
     public bool RejectSignIn { get; set; }
 
+    /// <summary>這些呼叫（寫法同 <see cref="Calls"/>）不管 token 對不對都回 401。</summary>
+    public HashSet<string> AlwaysUnauthorized { get; } = [];
+
     public Exception? SignOutError { get; set; }
 
     public bool IsDisposed { get; private set; }
@@ -128,7 +131,7 @@ internal sealed class FakeMattermostApi : IMattermostApi
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (Token is null || !_validTokens.Contains(Token)) throw new MattermostUnauthorizedException();
+            if (Token is null || !_validTokens.Contains(Token) || AlwaysUnauthorized.Contains(call)) throw new MattermostUnauthorizedException();
         }
 
         return Task.FromResult(answer());

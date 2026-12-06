@@ -36,16 +36,63 @@ public class MattermostRunnerTests
     // 第一次和補漏
 
     [Fact]
-    public async Task FirstRun_SendsNothingOld_SavesNow_ThenCatchUpFinished()
+    public async Task FirstRun_SendsNothingOld_SavesNewestPostTime_ThenCatchUpFinished()
     {
         await using var run = new Harness();
         run.Api.Channels.Add(Chan("d1", "D", T - 1000));
+        run.Api.Channels.Add(Chan("c2", "O", T - 5000));
         run.Api.Posts.Add(PostOf("p1", "d1", T - 1000));
 
         await run.StartCaughtUpAsync();
 
-        Assert.Equal(["LoadCheckpoint", "ReportConnected", $"SaveCheckpoint {CheckpointAt(T)}", "CatchUpFinished"], run.Context.Calls);
+        // 起點用頻道清單裡最新一則的伺服器時間，不用本機時間 T
+        Assert.Equal(["LoadCheckpoint", "ReportConnected", $"SaveCheckpoint {CheckpointAt(T - 1000)}", "CatchUpFinished"], run.Context.Calls);
         Assert.DoesNotContain(run.Api.Calls, c => c.StartsWith("GetPosts"));
+    }
+
+    [Fact]
+    public async Task FirstRun_NoChannels_UsesLocalTime()
+    {
+        await using var run = new Harness();
+
+        await run.StartCaughtUpAsync();
+
+        Assert.Equal(CheckpointAt(T), run.Context.Checkpoint);
+    }
+
+    // 補漏時查到比頻道清單新的訊息，別的頻道同時間的訊息可能還在佇列裡。處理佇列中斷時，checkpoint 不能已經超過那一則
+    [Fact]
+    public async Task CatchUp_PostNewerThanChannelList_CheckpointDoesNotPassQueuedPosts()
+    {
+        await using var run = new Harness();
+        run.Api.Channels.Add(Chan("a", "D", T - 5000));
+        run.Api.Channels.Add(Chan("b", "D", T - 90_000));
+        // P_A 在查完頻道清單之後才發，所以清單裡 a 的最後一則還是 T-5000；P_B 只在佇列裡
+        run.Api.Posts.Add(PostOf("pa", "a", T - 1000));
+        run.Api.Posts.Add(PostOf("pb", "b", T - 3000));
+        run.Events.Fail(new WebSocketException("主機關閉了連線"));
+        run.Events.Push(Live(PostOf("pb", "b", T - 3000), "D"));
+
+        run.Start(CheckpointAt(T - 60_000));
+
+        await Assert.ThrowsAsync<PluginUnreachableException>(() => run.Running);
+        Assert.Equal(["pa"], run.Context.Items.Select(i => i.Id));
+        Assert.True(Checkpoint.TryParse(run.Context.Checkpoint)!.LastPostAt < T - 3000);
+    }
+
+    [Fact]
+    public async Task CatchUp_PostNewerThanChannelList_CheckpointAdvancesWhenQueueReachesIt()
+    {
+        await using var run = new Harness();
+        run.Api.Channels.Add(Chan("a", "D", T - 5000));
+        run.Api.Posts.Add(PostOf("pa", "a", T - 1000));
+        run.Events.OnConnect = _ => [new Hello(), Live(PostOf("pa", "a", T - 1000), "D")];
+
+        await run.StartCaughtUpAsync(CheckpointAt(T - 60_000));
+        await run.Context.WaitForAsync(c => c.Any(x => x.StartsWith("SaveCheckpoint") && x.Contains($"\"last\":{T - 1000}")));
+
+        Assert.Single(run.Context.Items, i => i.Id == "pa");
+        Assert.Equal(T - 1000, Checkpoint.TryParse(run.Context.Checkpoint)!.LastPostAt);
     }
 
     [Fact]
@@ -142,7 +189,8 @@ public class MattermostRunnerTests
         await run.StartCaughtUpAsync("{壞掉");
 
         Assert.Empty(run.Context.Items);
-        Assert.Equal(CheckpointAt(T), run.Context.Checkpoint);
+        Assert.Equal(CheckpointAt(T - 1000), run.Context.Checkpoint);
+        Assert.DoesNotContain(run.Api.Calls, c => c.StartsWith("GetPosts"));
     }
 
     [Fact]
@@ -522,8 +570,9 @@ public class MattermostRunnerTests
         Assert.Equal(["MarkRead p1"], run.Context.Calls.Where(c => c.StartsWith("MarkRead")));
     }
 
+    // 主機 MarkAllAsReadByTeam 的條件是 ThreadTeamId = 團隊 OR ThreadTeamId = ''，私訊、群組私訊的討論串也算在內（11.9.1 thread_store.go）
     [Fact]
-    public async Task AllThreadsViewed_TeamScopeWithoutTime_AllThatTeamsReplies()
+    public async Task AllThreadsViewed_TeamScopeWithoutTime_ThatTeamsAndDirectReplies()
     {
         await using var run = new Harness();
         run.Api.Channels.Add(Chan("c1"));
@@ -539,7 +588,7 @@ public class MattermostRunnerTests
         run.Events.Push(new AllThreadsViewed("t1", "", null));
         await run.SettleAsync();
 
-        Assert.Equal(["MarkRead p1"], run.Context.Calls.Where(c => c.StartsWith("MarkRead")));
+        Assert.Equal(["MarkRead p1", "MarkRead p4"], run.Context.Calls.Where(c => c.StartsWith("MarkRead")));
     }
 
     [Fact]
@@ -681,6 +730,22 @@ public class MattermostRunnerTests
         Assert.Equal("帳號或密碼錯誤", ex.Message);
         Assert.Equal(2, run.Api.SignInCount);
         Assert.Null(run.Tokens.Get(run.Api.Server, "ming"));
+    }
+
+    // 密碼剛剛才登入成功，同一個呼叫再 401 跟密碼無關，丟登入失敗的話主程式會停止重試
+    [Fact]
+    public async Task Unauthorized_AgainAfterReSignIn_ThrowsUnreachable()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync();
+
+        run.Api.AlwaysUnauthorized.Add("GetThread t1 r1");
+        run.Events.Push(Live(PostOf("p1", "c1", T + 1000, rootId: "r1")));
+
+        var ex = await Assert.ThrowsAsync<PluginUnreachableException>(() => run.Running);
+        Assert.Equal("主機拒絕了要求（HTTP 401）", ex.Message);
+        Assert.Equal(2, run.Api.SignInCount);
+        Assert.Equal(2, run.Api.Calls.Count(c => c == "GetThread t1 r1"));
     }
 
     [Fact]

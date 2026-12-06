@@ -222,7 +222,7 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
 
     public async Task<IReadOnlyList<Post>> GetThreadPostsAsync(string rootId, CancellationToken ct)
     {
-        // 不帶 perPage 時主機回傳整個討論串
+        // 不帶 perPage 時主機回傳整個討論串：api4/post.go 的 getPostThread 預設 perPage 是 0，store 層 PerPage == 0 不加 LIMIT（11.9.1）
         using var doc = JsonDocument.Parse(await GetOkAsync($"api/v4/posts/{Uri.EscapeDataString(rootId)}/thread", ct));
         if (!doc.RootElement.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Array
             || !doc.RootElement.TryGetProperty("posts", out var posts) || posts.ValueKind != JsonValueKind.Object)
