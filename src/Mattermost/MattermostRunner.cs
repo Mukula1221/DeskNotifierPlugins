@@ -1,0 +1,517 @@
+using System.Net.WebSockets;
+using System.Runtime.ExceptionServices;
+using System.Threading.Channels;
+using DeskNotifier.Plugins.Mattermost.Api;
+using DeskNotifier.Plugins.Mattermost.Events;
+using DeskNotifier.Plugins.Mattermost.Rules;
+using DeskNotifier.PluginSdk;
+using Channel = DeskNotifier.Plugins.Mattermost.Api.Channel;
+using ThreadState = DeskNotifier.Plugins.Mattermost.Api.ThreadState;
+
+namespace DeskNotifier.Plugins.Mattermost;
+
+/// <summary>
+/// 一次 <c>RunAsync</c> 要做的事：登入、連即時事件、補漏、即時跳通知、在網頁看過就收回、停止時登出。順序見設計文件第 8 節。
+/// 一個物件只給一次執行用，所以這次執行的狀態直接放在欄位。
+/// </summary>
+internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, TokenCache tokens, TimeProvider time)
+{
+    private const string WrongPassword = "帳號或密碼錯誤";
+
+    // 主機的 MaxNotificationsPerChannel 預設值，用戶端讀不到實際設定（筆記第 1 題）
+    private const int ChannelWideMemberLimit = 1000;
+
+    // 和「通知」清單保留沒看過的通知的天數一樣（設計文件第 8 節）
+    private static readonly TimeSpan CatchUpLimit = TimeSpan.FromDays(30);
+
+    // 主程式最多等 10 秒，登出不能把時間用完
+    private static readonly TimeSpan SignOutLimit = TimeSpan.FromSeconds(3);
+
+    // 補漏和即時都會收到同一則，處理過的不再處理
+    private readonly HashSet<string> _handled = [];
+    private readonly Dictionary<string, User> _users = [];
+    private readonly Dictionary<string, int> _memberCounts = [];
+    private readonly Dictionary<string, bool> _participated = [];
+
+    private IPluginContext _context = null!;
+    private string _account = "";
+    private string _password = "";
+    private bool _threadRepliesEnabled;
+    private HashSet<string> _watchedChannels = [];
+    private Checkpoint? _checkpoint;
+
+    private Me _me = null!;
+    private bool _collapsedThreads;
+    private Dictionary<string, Channel> _channels = [];
+    private Dictionary<string, ChannelMember> _members = [];
+    private IReadOnlyList<Team> _teams = [];
+
+    public async Task RunAsync(IPluginContext context, CancellationToken ct)
+    {
+        _context = context;
+        _account = context.Values.Text("account");
+        _password = context.Values.Secret("password") ?? "";
+        _threadRepliesEnabled = context.Values.Toggle("threads");
+        _watchedChannels = [.. context.Values.List("channels")];
+        _checkpoint = Checkpoint.TryParse(context.LoadCheckpoint());
+
+        try
+        {
+            await SignInAsync(ct);
+            var rejectedBeforeHello = false;
+            while (true)
+            {
+                var gotHello = await ListenUntilRejectedAsync(ct);
+                // 用密碼重新登入後，新的 token 連線還是被拒，不要一直重試
+                if (!gotHello && rejectedBeforeHello) throw new PluginSignInException(WrongPassword);
+
+                rejectedBeforeHello = !gotHello;
+                await SignInAgainAsync(ct);
+            }
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // 主程式停止和電腦睡眠都是取消 ct，分不出會不會再執行，所以每次都登出（設計文件第 8 節）
+            await SignOutAsync();
+            ct.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
+
+    private async Task SignInAsync(CancellationToken ct)
+    {
+        if (tokens.Get(api.Server, _account) is { } cached)
+        {
+            api.Token = cached;
+            try
+            {
+                _me = await api.GetMeAsync(ct);
+                return;
+            }
+            catch (MattermostUnauthorizedException)
+            {
+                tokens.Remove(api.Server, _account);
+            }
+        }
+
+        await SignInWithPasswordAsync(ct);
+    }
+
+    private async Task SignInAgainAsync(CancellationToken ct)
+    {
+        tokens.Remove(api.Server, _account);
+        await SignInWithPasswordAsync(ct);
+    }
+
+    private async Task SignInWithPasswordAsync(CancellationToken ct)
+    {
+        api.Token = null;
+        _me = await api.SignInAsync(_account, _password, ct);
+        tokens.Set(api.Server, _account, api.Token!);
+    }
+
+    private async Task SignOutAsync()
+    {
+        tokens.Remove(api.Server, _account);
+        if (api.Token is null) return;
+
+        // 不能用已經取消的 ct，不然請求馬上被取消，主機上的登入會留著
+        using var limit = new CancellationTokenSource(SignOutLimit, time);
+        try
+        {
+            await api.SignOutAsync(limit.Token);
+        }
+        catch (Exception ex)
+        {
+            // 停止不能因為登出失敗而失敗，主機上的登入會自己過期
+            _context.Log($"登出沒有成功：{ex.GetType().Name}");
+        }
+    }
+
+    // 任何呼叫回 401：token 在執行中失效，用密碼重新登入一次，再做一次剛才的呼叫
+    private async Task<T> CallAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken ct)
+    {
+        try
+        {
+            return await call(ct);
+        }
+        catch (MattermostUnauthorizedException)
+        {
+            await SignInAgainAsync(ct);
+            try
+            {
+                return await call(ct);
+            }
+            catch (MattermostUnauthorizedException)
+            {
+                throw new PluginSignInException(WrongPassword);
+            }
+        }
+    }
+
+    /// <summary>連上、補漏，接著處理即時事件，直到主機拒絕連線的認證。</summary>
+    /// <returns>被拒絕之前有沒有收到 <see cref="Hello"/>。</returns>
+    private async Task<bool> ListenUntilRejectedAsync(CancellationToken ct)
+    {
+        // 補漏的時候也要一直讀，不然 VPN 斷線偵測會逾時，主機也可能因為送不出去而踢掉連線。收到的先放著，補完再處理
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<ServerEvent>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pump = PumpAsync(api.Token!, queue.Writer, stop.Token);
+        try
+        {
+            var early = new List<ServerEvent>();
+            while (true)
+            {
+                var next = await queue.Reader.ReadAsync(ct);
+                if (next is Unauthorized) return false;
+                if (next is Hello) break;
+                if (next is StreamFailed failed) throw Translate(failed.Error);
+                early.Add(next);
+            }
+
+            _context.ReportConnected();
+            await CatchUpAsync(ct);
+
+            foreach (var serverEvent in early) await HandleAsync(serverEvent, ct);
+            while (true)
+            {
+                var next = await queue.Reader.ReadAsync(ct);
+                if (next is Unauthorized) return true;
+                await HandleAsync(next, ct);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await pump;
+        }
+    }
+
+    private async Task PumpAsync(string token, ChannelWriter<ServerEvent> writer, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var serverEvent in events.ListenAsync(api.Server, token, ct))
+            {
+                writer.TryWrite(serverEvent);
+            }
+
+            // IEventStream 約定只有取消才會正常結束，沒取消就結束當成斷線
+            if (!ct.IsCancellationRequested) writer.TryWrite(new StreamFailed(new WebSocketException("連線結束了")));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            writer.TryWrite(new StreamFailed(ex));
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // 是我們自己停掉連線，關閉時的例外不代表出錯
+        }
+    }
+
+    private static Exception Translate(Exception error)
+    {
+        if (error is PluginUnreachableException or PluginSignInException) return error;
+        if (MattermostErrors.Describe(error) is { } reason) return new PluginUnreachableException(reason, error);
+
+        // 不認得的例外是程式的 bug，照原樣往上拋，保留原本的堆疊
+        ExceptionDispatchInfo.Throw(error);
+        return error;
+    }
+
+    private async Task CatchUpAsync(CancellationToken ct)
+    {
+        _collapsedThreads = await CallAsync(api.IsCollapsedThreadsOnAsync, ct);
+        _members = ToDictionary(await CallAsync(api.GetMyChannelMembersAsync, ct), m => m.ChannelId);
+        _channels = ToDictionary(await CallAsync(api.GetMyChannelsAsync, ct), c => c.Id);
+        _teams = await CallAsync(api.GetTeamsAsync, ct);
+
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        if (_checkpoint is null)
+        {
+            // 第一次從現在開始算，原本就沒讀的舊訊息不跳（設計文件第 6 節第 5 條）
+            _checkpoint = new Checkpoint(now, []);
+        }
+        else
+        {
+            // 補漏期間討論串的已讀時間不會變，同一串只查一次
+            var threads = new Dictionary<string, ThreadState?>();
+            await MarkPreviouslySentAsReadAsync(threads, ct);
+            await PublishMissedAsync(now, threads, ct);
+        }
+
+        _context.SaveCheckpoint(_checkpoint.Serialize());
+        _context.CatchUpFinished();
+    }
+
+    private async Task MarkPreviouslySentAsReadAsync(Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        foreach (var entry in _checkpoint!.Unread.ToList())
+        {
+            if (await IsViewedAsync(entry.ChannelId, entry.RootId, entry.CreateAt, threads, ct))
+            {
+                _context.MarkRead(entry.PostId);
+                _checkpoint = _checkpoint.WithoutUnread(entry.PostId);
+            }
+        }
+    }
+
+    private async Task PublishMissedAsync(long now, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        var since = Math.Max(_checkpoint!.LastPostAt, now - (long)CatchUpLimit.TotalMilliseconds);
+        var newest = _checkpoint.LastPostAt;
+        var missed = new List<(Post Post, Channel Channel, MessageCategory Category)>();
+        foreach (var channel in _channels.Values.Where(c => c.LastPostAt > since))
+        {
+            foreach (var post in await CallAsync(t => api.GetPostsSinceAsync(channel.Id, since, t), ct))
+            {
+                newest = Math.Max(newest, post.CreateAt);
+                if (!_handled.Add(post.Id)) continue;
+                if (await IsViewedAsync(channel.Id, post.RootId, post.CreateAt, threads, ct)) continue;
+
+                var facts = await FactsAsync(post, channel, followers: [], threads, ct);
+                if (MessageClassifier.Classify(facts) is { } category) missed.Add((post, channel, category));
+            }
+        }
+
+        foreach (var (post, channel, category) in missed.OrderBy(m => m.Post.CreateAt))
+        {
+            // 補漏沒有事件裡的 @帳號 可以當備用，查不到寄件人就寫「有人」
+            await PublishAsync(post, channel, category, senderFallback: null, isCatchUp: true, ct);
+        }
+
+        _checkpoint = _checkpoint with { LastPostAt = newest };
+    }
+
+    private async Task HandleAsync(ServerEvent serverEvent, CancellationToken ct)
+    {
+        switch (serverEvent)
+        {
+            case Posted posted:
+                await HandlePostedAsync(posted, ct);
+                break;
+            case ChannelsViewed viewed:
+                // 開了收合回覆時，回覆不出現在頻道裡，打開頻道不算看過回覆，要等 ThreadViewed（筆記第 5 題）
+                MarkViewed(u => viewed.ChannelTimes.TryGetValue(u.ChannelId, out var at) && u.CreateAt <= at && !(_collapsedThreads && u.RootId.Length > 0));
+                break;
+            case ThreadViewed thread:
+                MarkViewed(u => u.RootId == thread.RootId && u.CreateAt <= thread.Timestamp);
+                break;
+            case AllThreadsViewed all:
+                MarkViewed(u => u.RootId.Length > 0 && IsInScope(all, u.ChannelId) && (all.Timestamp is not { } at || u.CreateAt <= at));
+                break;
+            case PostDeleted deleted:
+                HandleDeleted(deleted);
+                break;
+            // user_updated 會推給所有人，只看自己的
+            case SettingsChanged changed when changed.UserId is null || changed.UserId == _me.Id:
+                _me = await CallAsync(api.GetMeAsync, ct);
+                _members = ToDictionary(await CallAsync(api.GetMyChannelMembersAsync, ct), m => m.ChannelId);
+                _collapsedThreads = await CallAsync(api.IsCollapsedThreadsOnAsync, ct);
+                break;
+            case UnreadableEvent:
+                _context.Log("看不懂的事件");
+                break;
+            case StreamFailed failed:
+                throw Translate(failed.Error);
+        }
+    }
+
+    private async Task HandlePostedAsync(Posted posted, CancellationToken ct)
+    {
+        var post = posted.Post;
+        if (IsMine(post)) _participated[post.RootId.Length > 0 ? post.RootId : post.Id] = true;
+        if (!_handled.Add(post.Id)) return;
+
+        var channel = ChannelOf(posted);
+        var facts = await FactsAsync(post, channel, posted.Followers, [], ct);
+        LogIfServerDisagrees(posted, facts);
+
+        if (MessageClassifier.Classify(facts) is { } category)
+        {
+            await PublishAsync(post, channel, category, posted.SenderName.StartsWith('@') ? posted.SenderName[1..] : posted.SenderName, isCatchUp: false, ct);
+        }
+
+        // 不跳的也要往前推，不然下次補漏又要查一次
+        _checkpoint = _checkpoint! with { LastPostAt = Math.Max(_checkpoint.LastPostAt, post.CreateAt) };
+        _context.SaveCheckpoint(_checkpoint.Serialize());
+    }
+
+    private void HandleDeleted(PostDeleted deleted)
+    {
+        _context.MarkRead(deleted.PostId);
+
+        // 刪掉討論串第一則時，主機連回覆一起刪，但只推第一則（筆記第 5 題）
+        var gone = _checkpoint!.Unread
+            .Where(u => u.PostId == deleted.PostId || (deleted.RootId.Length == 0 && u.RootId == deleted.PostId))
+            .ToList();
+        if (gone.Count == 0) return;
+
+        foreach (var entry in gone)
+        {
+            if (entry.PostId != deleted.PostId) _context.MarkRead(entry.PostId);
+            _checkpoint = _checkpoint.WithoutUnread(entry.PostId);
+        }
+
+        _context.SaveCheckpoint(_checkpoint.Serialize());
+    }
+
+    private void MarkViewed(Func<UnreadEntry, bool> isViewed)
+    {
+        var viewed = _checkpoint!.Unread.Where(isViewed).ToList();
+        if (viewed.Count == 0) return;
+
+        foreach (var entry in viewed)
+        {
+            _context.MarkRead(entry.PostId);
+            _checkpoint = _checkpoint.WithoutUnread(entry.PostId);
+        }
+
+        _context.SaveCheckpoint(_checkpoint.Serialize());
+    }
+
+    // 有頻道就是那個頻道的討論串，沒有就是整個團隊（筆記第 3 題的表）
+    private bool IsInScope(AllThreadsViewed all, string channelId) =>
+        all.ChannelId.Length > 0
+            ? channelId == all.ChannelId
+            : all.TeamId.Length > 0 && _channels.TryGetValue(channelId, out var channel) && channel.TeamId == all.TeamId;
+
+    private async Task PublishAsync(Post post, Channel channel, MessageCategory category, string? senderFallback, bool isCatchUp, CancellationToken ct)
+    {
+        var sender = NotificationFactory.SenderName(await FindUserAsync(post.UserId, ct), senderFallback);
+        _context.Publish(NotificationFactory.Create(post, channel, category, sender, OpenUri(channel, post.Id), isCatchUp));
+        _checkpoint = _checkpoint!.WithUnread(new UnreadEntry(post.Id, post.ChannelId, post.RootId, post.CreateAt));
+    }
+
+    private async Task<User?> FindUserAsync(string userId, CancellationToken ct)
+    {
+        if (_users.TryGetValue(userId, out var cached)) return cached;
+        try
+        {
+            var user = await CallAsync(t => api.GetUserAsync(userId, t), ct);
+            _users[userId] = user;
+            return user;
+        }
+        catch (PluginUnreachableException)
+        {
+            // 帳號被刪掉之類的查不到，改用備用的名稱。不記住，下一則再查一次
+            return null;
+        }
+    }
+
+    // 私訊和群組私訊沒有團隊，用第一個團隊（筆記第 7 題）。一個團隊都沒有時只能打開伺服器首頁
+    private Uri OpenUri(Channel channel, string postId) =>
+        (_teams.FirstOrDefault(t => t.Id == channel.TeamId) ?? _teams.FirstOrDefault()) is { } team
+            ? NotificationFactory.OpenUri(api.Server, team.Name, postId)
+            : api.Server;
+
+    private Channel ChannelOf(Posted posted)
+    {
+        if (_channels.TryGetValue(posted.Post.ChannelId, out var known)) return known;
+
+        // 執行中才加入的頻道或新的私訊，開始時查的清單裡沒有
+        var channel = new Channel(posted.Post.ChannelId, posted.TeamId, posted.ChannelType, "", posted.ChannelDisplayName, posted.Post.CreateAt);
+        _channels[channel.Id] = channel;
+        return channel;
+    }
+
+    private async Task<MessageFacts> FactsAsync(Post post, Channel channel, IReadOnlyList<string> followers, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        var member = _members.GetValueOrDefault(channel.Id) ?? new ChannelMember(channel.Id, 0, false, "");
+        var following = await IsFollowingAsync(post, channel, followers, threads, ct);
+        var facts = new MessageFacts(post, channel, member, _me, following, _threadRepliesEnabled, _watchedChannels);
+
+        // 查人數要多一次 API，只在整個頻道的提及會改變結果時才查
+        if (!IsIgnoredAnyway(post) && channel.Type is "O" or "P" && MessageClassifier.ChannelWideMentionDecides(facts))
+        {
+            facts = facts with { ChannelTooLargeForChannelWide = await MemberCountAsync(channel.Id, ct) >= ChannelWideMemberLimit };
+        }
+
+        return facts;
+    }
+
+    private async Task<bool> IsFollowingAsync(Post post, Channel channel, IReadOnlyList<string> followers, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        if (post.RootId.Length == 0 || !_threadRepliesEnabled || IsIgnoredAnyway(post)) return false;
+
+        // followers 有自己就一定是追蹤者，沒有不代表沒追蹤（筆記第 4 題）
+        if (followers.Contains(_me.Id)) return true;
+        if (await ThreadStateAsync(channel.Id, post.RootId, threads, ct) is not null) return true;
+
+        // 主機的 ThreadAutoFollow 關掉時不記追蹤者，用戶端讀不到這個設定。只有收合回覆停用時才關得掉，
+        // 所以收合回覆關著時，改看自己有沒有發過第一則或回覆過（筆記第 3 題）
+        return !_collapsedThreads && await ParticipatedAsync(post.RootId, ct);
+    }
+
+    private async Task<bool> ParticipatedAsync(string rootId, CancellationToken ct)
+    {
+        if (_participated.TryGetValue(rootId, out var known)) return known;
+
+        var posts = await CallAsync(t => api.GetThreadPostsAsync(rootId, t), ct);
+        return _participated[rootId] = posts.Any(IsMine);
+    }
+
+    private async Task<bool> IsViewedAsync(string channelId, string rootId, long createAt, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        if (rootId.Length > 0 && _collapsedThreads && await ThreadStateAsync(channelId, rootId, threads, ct) is { } thread)
+        {
+            return thread.LastViewedAt >= createAt;
+        }
+
+        // 沒開收合回覆時回覆出現在頻道裡。沒追蹤的討論串查不到已讀時間，筆記第 3 題建議改看頻道
+        return _members.TryGetValue(channelId, out var member) && member.LastViewedAt >= createAt;
+    }
+
+    private async Task<ThreadState?> ThreadStateAsync(string channelId, string rootId, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        if (threads.TryGetValue(rootId, out var cached)) return cached;
+
+        // 私訊、群組私訊的討論串沒有團隊，主機不檢查團隊，傳第一個團隊即可（筆記第 3 題）
+        var teamId = _channels.TryGetValue(channelId, out var channel) && channel.TeamId.Length > 0 ? channel.TeamId : _teams.FirstOrDefault()?.Id ?? "";
+        var state = teamId.Length > 0 ? await CallAsync(t => api.GetThreadAsync(teamId, rootId, t), ct) : null;
+        threads[rootId] = state;
+        return state;
+    }
+
+    private async Task<int> MemberCountAsync(string channelId, CancellationToken ct)
+    {
+        if (_memberCounts.TryGetValue(channelId, out var count)) return count;
+        return _memberCounts[channelId] = await CallAsync(t => api.GetChannelMemberCountAsync(channelId, t), ct);
+    }
+
+    private void LogIfServerDisagrees(Posted posted, MessageFacts facts)
+    {
+        var post = posted.Post;
+
+        // 這幾種主機的 mentions 本來就會列入自己或不列入，比了只會一直報不同（筆記第 4 題）：
+        // 私訊、群組私訊、系統訊息、自己發的，以及沒開收合回覆時照 comments 設定列入的回覆
+        if (facts.Channel.Type is "D" or "G" || post.Type.StartsWith("system_", StringComparison.Ordinal)
+            || post.UserId == _me.Id || (post.RootId.Length > 0 && !_collapsedThreads))
+        {
+            return;
+        }
+
+        if (posted.Mentions.Contains(_me.Id) != MessageClassifier.MentionsMe(facts))
+        {
+            _context.Log($"提到你的判斷和主機不同：{post.Id}");
+        }
+    }
+
+    // 自己親手發的、系統訊息，不管別的條件都不跳，不用多查 API
+    private bool IsIgnoredAnyway(Post post) =>
+        IsMine(post) || (post.Type.StartsWith("system_", StringComparison.Ordinal) && post.Type != "system_add_to_channel");
+
+    // 整合程式用自己的帳號發的不算自己發的（設計文件第 6 節第 10 條）
+    private bool IsMine(Post post) => post.UserId == _me.Id && !post.FromWebhook;
+
+    // 主機回傳的清單理論上不重複，有重複時留最後一筆，不要因為這樣整個停掉
+    private static Dictionary<string, T> ToDictionary<T>(IEnumerable<T> items, Func<T, string> key)
+    {
+        var result = new Dictionary<string, T>();
+        foreach (var item in items) result[key(item)] = item;
+        return result;
+    }
+
+    /// <summary>事件串流斷了。放進佇列，等主迴圈讀到才丟出去，事件的順序才不會亂。</summary>
+    private sealed record StreamFailed(Exception Error) : ServerEvent;
+}

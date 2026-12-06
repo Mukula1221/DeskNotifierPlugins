@@ -3,6 +3,7 @@ using DeskKit.Forms;
 using DeskNotifier.Plugins.Mattermost.Tests.Fakes;
 using DeskNotifier.PluginSdk;
 using DeskNotifier.PluginSdk.Testing;
+using Microsoft.Extensions.Time.Testing;
 
 namespace DeskNotifier.Plugins.Mattermost.Tests;
 
@@ -133,6 +134,64 @@ public class MattermostPluginTests
         await Assert.ThrowsAsync<ArgumentException>(() => new MattermostPlugin(() => handler).LoadChoicesAsync("threads", Values(), CancellationToken.None));
 
         Assert.Empty(handler.Requests);
+    }
+
+    // 執行用的假主機：一個私訊頻道，裡面有一則會跳的私訊和一則自己發的訊息。時間是 FakeTimeProvider 的現在之後，第二次執行才補得到
+    private static readonly DateTimeOffset Now = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
+    private const string HiddenText = "不能出現的訊息內容-789";
+
+    private static FakeHttpHandler RunningServer()
+    {
+        var at = Now.ToUnixTimeMilliseconds() + 1000;
+        var handler = Server();
+        handler.On("GET", "/api/v4/config/client", """{"CollapsedThreads":"always_on"}""");
+        handler.On("GET", "/api/v4/users/me/channel_members", """[{"channel_id":"d1","last_viewed_at":0,"notify_props":{}}]""");
+        handler.On("GET", "/api/v4/users/me/channels", $$"""[{"id":"d1","team_id":"","type":"D","display_name":"","last_post_at":{{at}}}]""");
+        handler.On("GET", "/api/v4/users/me/teams", """[{"id":"t1","name":"team-a"}]""");
+        handler.On("GET", "/api/v4/users/u2", """{"id":"u2","username":"hua"}""");
+        handler.On("GET", "/api/v4/channels/d1/posts", $$$"""
+            {"order":["p2","p1"],"posts":{
+              "p1":{"id":"p1","channel_id":"d1","root_id":"","user_id":"u2","message":"在嗎","type":"","create_at":{{{at}}}},
+              "p2":{"id":"p2","channel_id":"d1","root_id":"","user_id":"u1","message":"{{{HiddenText}}}","type":"","create_at":{{{at + 1}}} } } }
+            """);
+        return handler;
+    }
+
+    private static MattermostPlugin RunningPlugin(FakeHttpHandler handler) =>
+        new(() => handler, new FakeEventStream(), new FakeTimeProvider(Now));
+
+    [Fact]
+    public async Task Plugin_StopsWithinTenSeconds() =>
+        await PluginContractChecks.CheckStopsQuicklyAsync(RunningPlugin(RunningServer()), Values(), TimeSpan.FromSeconds(10));
+
+    [Fact]
+    public async Task Plugin_NeverLogsSecrets() =>
+        await PluginContractChecks.CheckNeverLogsSecretsAsync(RunningPlugin(RunningServer()), Values(), [Password, Token, HiddenText]);
+
+    [Fact]
+    public async Task Plugin_SecondRun_CatchesUpWhatWasMissed()
+    {
+        var handler = RunningServer();
+        var plugin = RunningPlugin(handler);
+
+        var first = new RecordingContext(Values());
+        await RunUntilCaughtUpAsync(plugin, first);
+        var second = new RecordingContext(Values(), first.Checkpoint);
+        await RunUntilCaughtUpAsync(plugin, second);
+
+        // 每次停止都登出，所以第二次又登入一次；沒有停止就斷線的情況由 MattermostRunnerTests 測
+        Assert.Equal(2, handler.Requests.Count(r => r.Path == "/api/v4/users/login"));
+        Assert.Equal(["p1"], second.Items.Select(i => i.Id));
+        PluginContractChecks.CheckCalls(second);
+    }
+
+    private static async Task RunUntilCaughtUpAsync(MattermostPlugin plugin, RecordingContext context)
+    {
+        using var stop = new CancellationTokenSource();
+        var running = Task.Run(() => plugin.RunAsync(context, stop.Token));
+        await context.WaitForAsync(c => c.Contains("CatchUpFinished"));
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }
 
     [Fact]

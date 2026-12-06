@@ -1,6 +1,7 @@
 using System.Globalization;
 using DeskKit.Forms;
 using DeskNotifier.Plugins.Mattermost.Api;
+using DeskNotifier.Plugins.Mattermost.Events;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mattermost;
@@ -9,14 +10,24 @@ namespace DeskNotifier.Plugins.Mattermost;
 public sealed class MattermostPlugin : INotifierPlugin
 {
     private readonly Func<HttpMessageHandler> _createHandler;
+    private readonly IEventStream _events;
+    private readonly TimeProvider _time;
+
+    // 跨 RunAsync 沿用，斷線、睡醒重新執行時才不用重新登入（設計文件第 8 節）。「測試連線」不用這份
+    private readonly TokenCache _tokens = new();
 
     /// <summary>主程式建立插件時不會給參數，所以一定要有這一個。</summary>
-    public MattermostPlugin() : this(CreateHandler)
+    public MattermostPlugin() : this(CreateHandler, new WebSocketEventStream(), TimeProvider.System)
     {
     }
 
-    /// <summary>測試用，把真的連線換成假的。每次連線都會呼叫一次，連線結束時會一起 Dispose。</summary>
-    internal MattermostPlugin(Func<HttpMessageHandler> createHandler) => _createHandler = createHandler;
+    /// <summary>測試用，把真的連線換成假的。<paramref name="createHandler"/> 每次連線都會呼叫一次，連線結束時會一起 Dispose。</summary>
+    internal MattermostPlugin(Func<HttpMessageHandler> createHandler, IEventStream? events = null, TimeProvider? time = null)
+    {
+        _createHandler = createHandler;
+        _events = events ?? new WebSocketEventStream();
+        _time = time ?? TimeProvider.System;
+    }
 
     /// <inheritdoc />
     public PluginInfo Info { get; } = new(
@@ -50,7 +61,11 @@ public sealed class MattermostPlugin : INotifierPlugin
     }
 
     /// <inheritdoc />
-    public Task RunAsync(IPluginContext context, CancellationToken ct) => throw new NotImplementedException();
+    public async Task RunAsync(IPluginContext context, CancellationToken ct)
+    {
+        using var api = await MattermostApiFactory.ConnectAsync(context.Values.Url("server"), _createHandler(), ct);
+        await new MattermostRunner(api, _events, _tokens, _time).RunAsync(context, ct);
+    }
 
     // 不跟著轉址，不然密碼會被送到使用者沒輸入過的網址
     private static HttpMessageHandler CreateHandler() => new HttpClientHandler { AllowAutoRedirect = false };
