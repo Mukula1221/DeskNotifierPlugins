@@ -56,15 +56,16 @@ internal static class NotificationFactory
         return new Uri($"{root}/{Uri.EscapeDataString(teamName)}/pl/{Uri.EscapeDataString(postId)}");
     }
 
-    // 沒有文字時照網頁版：先看有沒有檔案，再依序取第一個附件的 fallback、pretext、text
+    // 沒有文字時照網頁版：先看有沒有檔案，再依序取「第一個」附件的 fallback、pretext、text。第一個附件沒有文字時不往後找
     private static string BodyOf(Post post)
     {
         if (!string.IsNullOrWhiteSpace(post.Message)) return post.Message;
         if (post.HasFiles) return "傳了檔案";
 
-        foreach (var attachment in post.Attachments)
+        var first = post.Attachments.FirstOrDefault();
+        if (first is not null)
         {
-            foreach (var text in new[] { attachment.Fallback, attachment.Pretext, attachment.Text })
+            foreach (var text in new[] { first.Fallback, first.Pretext, first.Text })
             {
                 if (!string.IsNullOrWhiteSpace(text)) return text;
             }

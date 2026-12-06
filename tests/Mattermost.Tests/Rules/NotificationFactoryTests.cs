@@ -54,12 +54,12 @@ public class NotificationFactoryTests
         Assert.Equal("內文", Create(PostOf("", attachments: [onlyText])).Body);
     }
 
-    [Fact] public void AttachmentOnly_UsesFirstAttachmentThatHasText()
+    [Fact] public void AttachmentOnly_OnlyLooksAtFirstAttachment()
     {
         var empty = new PostAttachment("", "", "", ["欄位值"]);
         var second = new PostAttachment("第二張", "", "", []);
 
-        Assert.Equal("第二張", Create(PostOf("", attachments: [empty, second])).Body);
+        Assert.Equal("傳了一則訊息", Create(PostOf("", attachments: [empty, second])).Body);
     }
 
     [Fact] public void FilesWinOverAttachments() =>
