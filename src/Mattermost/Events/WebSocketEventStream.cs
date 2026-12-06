@@ -34,7 +34,7 @@ internal sealed class WebSocketEventStream : IEventStream
         }
     }
 
-    private static async IAsyncEnumerable<string> ReadAsync(WebSocket socket, [EnumeratorCancellation] CancellationToken ct)
+    internal static async IAsyncEnumerable<string> ReadAsync(WebSocket socket, [EnumeratorCancellation] CancellationToken ct)
     {
         var buffer = new byte[16 * 1024];
         using var message = new MemoryStream();
@@ -43,7 +43,8 @@ internal sealed class WebSocketEventStream : IEventStream
             var frame = await ReceiveAsync(socket, buffer, ct);
             if (frame.MessageType == WebSocketMessageType.Close)
             {
-                yield break;
+                // 主機重啟或踢掉連線時會送 Close。不能正常結束，不然呼叫端分不出是斷線還是自己取消
+                throw new WebSocketException("主機關閉了連線");
             }
 
             message.Write(buffer, 0, frame.Count);
