@@ -32,3 +32,7 @@ dotnet run --project ../desk-notifier/src/DeskNotifier.PluginPack -- src/Matterm
 ```
 
 `artifacts` 資料夾裡會多一個 `.dnplugin` 檔。打包時會載入插件做檢查，插件的介紹或設定欄位不合規定，這一步會失敗。
+
+## 驗收
+
+Mattermost 插件要用真的 Mattermost 驗收，步驟寫在 `desk-notifier` repo 的 `docs/stage3-mattermost-acceptance.md`。
