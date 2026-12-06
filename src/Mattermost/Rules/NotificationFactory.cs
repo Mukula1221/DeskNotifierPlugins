@@ -1,0 +1,74 @@
+using DeskNotifier.Plugins.Mattermost.Api;
+using DeskNotifier.PluginSdk;
+
+namespace DeskNotifier.Plugins.Mattermost.Rules;
+
+/// <summary>
+/// 組通知的標題、內文和網址。標題不加「Mattermost：」，主程式會加。
+/// </summary>
+internal static class NotificationFactory
+{
+    // 讓使用者有時間在網頁打開頻道，打開就不跳
+    public static readonly TimeSpan Hold = TimeSpan.FromSeconds(3);
+
+    private static readonly NotificationKind DirectKind = new("則", "私訊");
+    private static readonly NotificationKind MentionKind = new("則", "提到你");
+    private static readonly NotificationKind ThreadReplyKind = new("則", "討論串回覆");
+    private static readonly NotificationKind WatchedChannelKind = new("則", "頻道訊息");
+
+    public static NotificationItem Create(Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp)
+    {
+        var (title, kind) = category switch
+        {
+            MessageCategory.Direct => ($"{senderName} 私訊你", DirectKind),
+            MessageCategory.Group => ($"{senderName} 在群組私訊", DirectKind),
+            MessageCategory.Mention => ($"{senderName} 在 {channel.DisplayName} 提到你", MentionKind),
+            MessageCategory.ThreadReply => ($"{senderName} 在 {channel.DisplayName} 回覆討論串", ThreadReplyKind),
+            MessageCategory.WatchedChannel => ($"{senderName} 在 {channel.DisplayName}", WatchedChannelKind),
+            _ => throw new ArgumentOutOfRangeException(nameof(category)),
+        };
+
+        return new NotificationItem(post.Id, title, BodyOf(post), DateTimeOffset.FromUnixTimeMilliseconds(post.CreateAt), openUri, kind, isCatchUp)
+        {
+            HoldFor = isCatchUp ? TimeSpan.Zero : Hold,
+        };
+    }
+
+    // 姓名 → 暱稱 → 帳號名稱 → fallback → 「有人」。姓名是名和姓用空白接起來，和網頁版預設的顯示一樣
+    public static string SenderName(User? user, string? fallback)
+    {
+        if (user is not null)
+        {
+            var fullName = string.Join(' ', new[] { user.FirstName, user.LastName }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()));
+            foreach (var name in new[] { fullName, user.Nickname, user.Username })
+            {
+                if (!string.IsNullOrWhiteSpace(name)) return name.Trim();
+            }
+        }
+        return string.IsNullOrWhiteSpace(fallback) ? "有人" : fallback.Trim();
+    }
+
+    // 私訊和群組私訊沒有團隊，由呼叫端傳使用者的第一個團隊名稱進來（筆記第 7 題）
+    public static Uri OpenUri(Uri server, string teamName, string postId)
+    {
+        // 只留協定、主機、埠號和路徑：伺服器網址如果帶了 query 或帳密，不能跟著進通知清單
+        var root = server.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped).TrimEnd('/');
+        return new Uri($"{root}/{Uri.EscapeDataString(teamName)}/pl/{Uri.EscapeDataString(postId)}");
+    }
+
+    // 沒有文字時照網頁版：先看有沒有檔案，再依序取第一個附件的 fallback、pretext、text
+    private static string BodyOf(Post post)
+    {
+        if (!string.IsNullOrWhiteSpace(post.Message)) return post.Message;
+        if (post.HasFiles) return "傳了檔案";
+
+        foreach (var attachment in post.Attachments)
+        {
+            foreach (var text in new[] { attachment.Fallback, attachment.Pretext, attachment.Text })
+            {
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+        }
+        return "傳了一則訊息";
+    }
+}

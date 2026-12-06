@@ -316,7 +316,36 @@ public class MattermostApiTests
 
         var post = Assert.Single(await api.GetPostsSinceAsync("c1", 0, CancellationToken.None));
 
-        Assert.Equal(new Post("a", "c1", "r", "u2", "hi", "", 5, true), post);
+        Assert.Equal(new Post("a", "c1", "r", "u2", "hi", "", 5, true, false, false, "", []), post with { Attachments = [] });
+        Assert.Empty(post.Attachments);
+    }
+
+    [Fact]
+    public async Task PostsSince_ParsesPropsFlagsAndAttachments()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/channels/c1/posts", """
+            {"order":["a","b"],"posts":{
+              "a":{"id":"a","channel_id":"c1","user_id":"u1","message":"","type":"slack_attachment","create_at":5,
+                   "props":{"from_webhook":"true","force_notification":true,"addedUserId":"u9",
+                            "attachments":[{"fallback":"fb","pretext":"pre","text":"txt","fields":[{"title":"t","value":"v1"},{"title":"n","value":42},{"title":"s","value":"v2"}]}]}},
+              "b":{"id":"b","channel_id":"c1","user_id":"u1","message":"x","type":"","create_at":6,
+                   "props":{"from_webhook":"false","force_notification":"true"}}}}
+            """);
+        using var api = await SignedInAsync(handler);
+
+        var posts = await api.GetPostsSinceAsync("c1", 0, CancellationToken.None);
+
+        var a = posts.Single(p => p.Id == "a");
+        Assert.True(a.FromWebhook);
+        Assert.True(a.ForceNotification);
+        Assert.Equal("u9", a.AddedUserId);
+        var attachment = Assert.Single(a.Attachments);
+        Assert.Equal(("fb", "pre", "txt"), (attachment.Fallback, attachment.Pretext, attachment.Text));
+        Assert.Equal(["v1", "v2"], attachment.FieldValues);
+        var b = posts.Single(p => p.Id == "b");
+        Assert.False(b.FromWebhook);
+        Assert.True(b.ForceNotification);
     }
 
     [Fact]

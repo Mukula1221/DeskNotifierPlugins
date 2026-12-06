@@ -340,9 +340,37 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         return new ChannelMember(Str(member, "channel_id"), Long(member, "last_viewed_at"), Str(notify, "mark_unread") == "mention", Str(notify, "ignore_channel_mentions"));
     }
 
-    private static Post ParsePost(JsonElement post) =>
-        new(Str(post, "id"), Str(post, "channel_id"), Str(post, "root_id"), Str(post, "user_id"), Str(post, "message"), Str(post, "type"), Long(post, "create_at"),
-            post.TryGetProperty("file_ids", out var files) && files.ValueKind == JsonValueKind.Array && files.GetArrayLength() > 0);
+    private static Post ParsePost(JsonElement post)
+    {
+        var props = post.ValueKind == JsonValueKind.Object && post.TryGetProperty("props", out var p) ? p : default;
+        return new Post(Str(post, "id"), Str(post, "channel_id"), Str(post, "root_id"), Str(post, "user_id"), Str(post, "message"), Str(post, "type"), Long(post, "create_at"),
+            post.TryGetProperty("file_ids", out var files) && files.ValueKind == JsonValueKind.Array && files.GetArrayLength() > 0,
+            IsTrue(props, "from_webhook"), IsTrue(props, "force_notification"), Str(props, "addedUserId"), ParseAttachments(props));
+    }
+
+    // props 是 map[string]any，值的型別不固定：from_webhook 伺服器寫成字串 "true"，force_notification 由整合程式或外掛設，可能是 JSON true。兩種都收
+    private static bool IsTrue(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+        && (value.ValueKind == JsonValueKind.True || (value.ValueKind == JsonValueKind.String && value.GetString() == "true"));
+
+    private static List<PostAttachment> ParseAttachments(JsonElement props)
+    {
+        var result = new List<PostAttachment>();
+        if (props.ValueKind != JsonValueKind.Object || !props.TryGetProperty("attachments", out var list) || list.ValueKind != JsonValueKind.Array) return result;
+
+        foreach (var attachment in list.EnumerateArray())
+        {
+            if (attachment.ValueKind != JsonValueKind.Object) continue;
+            var values = new List<string>();
+            if (attachment.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.Array)
+            {
+                // 值不是字串（數字、物件）的欄位，伺服器不比對，這裡跳過
+                values.AddRange(fields.EnumerateArray().Select(f => Str(f, "value")).Where(v => v.Length > 0));
+            }
+            result.Add(new PostAttachment(Str(attachment, "fallback"), Str(attachment, "pretext"), Str(attachment, "text"), values));
+        }
+        return result;
+    }
 
     // 欄位不存在、是 null 或型別不對都當成空，主機各版本會少給欄位
     private static string Str(JsonElement element, string name) =>

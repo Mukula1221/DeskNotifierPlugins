@@ -30,7 +30,7 @@ public sealed class MattermostPlugin : INotifierPlugin
         new("account", "帳號", FieldKind.Text)
         {
             IsRequired = true, IsIdentity = true,
-            Help = "工具開著時，Mattermost 會顯示你在線上。手機推播設成只有離線時才推，就會收不到。",
+            Help = "工具開著時，Mattermost 不會把你當成離線。手機推播設成只有離線時才推，就會收不到。",
         },
         new("password", "密碼", FieldKind.Secret) { IsRequired = true },
         new("threads", "討論串有新回覆時通知", FieldKind.Toggle) { Default = "true" },

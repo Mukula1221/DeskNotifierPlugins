@@ -15,7 +15,16 @@ internal sealed record Channel(string Id, string TeamId, string Type, string Nam
 /// <param name="IgnoreChannelMentions">主機原樣的字串。主機拿字串直接比，所以沒有這個欄位時是空字串，不是 "default"。</param>
 internal sealed record ChannelMember(string ChannelId, long LastViewedAt, bool IsMuted, string IgnoreChannelMentions);
 
-internal sealed record Post(string Id, string ChannelId, string RootId, string UserId, string Message, string Type, long CreateAt, bool HasFiles);
+/// <param name="FromWebhook">props.from_webhook 是 "true"：整合程式用某個帳號發的訊息，用你的帳號發也算。</param>
+/// <param name="ForceNotification">props.force_notification 為 true：網頁版不看靜音照跳。</param>
+/// <param name="AddedUserId">props.addedUserId：system_add_to_channel 訊息裡被加進頻道的人，沒有時是空字串。</param>
+/// <param name="Attachments">props.attachments：整合程式帶的附件卡片，沒有時是空清單。</param>
+internal sealed record Post(
+    string Id, string ChannelId, string RootId, string UserId, string Message, string Type, long CreateAt, bool HasFiles,
+    bool FromWebhook, bool ForceNotification, string AddedUserId, IReadOnlyList<PostAttachment> Attachments);
+
+/// <param name="FieldValues">附件 fields 裡型別是字串的 value，不含 title。</param>
+internal sealed record PostAttachment(string Fallback, string Pretext, string Text, IReadOnlyList<string> FieldValues);
 
 internal sealed record ThreadState(string RootId, bool IsFollowing, long LastViewedAt);
 

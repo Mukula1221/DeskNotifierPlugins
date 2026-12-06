@@ -17,7 +17,7 @@ public class MattermostPluginTests
     {
         var account = new MattermostPlugin().Fields.Single(f => f.Key == "account");
         Assert.True(account.IsIdentity);
-        Assert.Equal("工具開著時，Mattermost 會顯示你在線上。手機推播設成只有離線時才推，就會收不到。", account.Help);
+        Assert.Equal("工具開著時，Mattermost 不會把你當成離線。手機推播設成只有離線時才推，就會收不到。", account.Help);
     }
 
     [Fact] public void Threads_IsOnByDefault() => Assert.Equal("true", new MattermostPlugin().Fields.Single(f => f.Key == "threads").Default);
