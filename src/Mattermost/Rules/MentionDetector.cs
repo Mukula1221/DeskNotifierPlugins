@@ -255,10 +255,8 @@ internal static class MentionDetector
         }
 
         var isSystemMention = ChannelWideKeywords.Contains(word, StringComparer.OrdinalIgnoreCase);
-        // 別人的 @帳號，不再往下切
-        if (!isSystemMention && word.StartsWith('@')) return false;
-
-        if (word.IndexOfAny(['.', '-', ':']) >= 0)
+        // 別人的 @帳號只是不再切小段。Go 這裡沒有 continue，仍要做下面的非 ASCII 比對
+        if ((isSystemMention || !word.StartsWith('@')) && word.IndexOfAny(['.', '-', ':']) >= 0)
         {
             foreach (var piece in word.Split(['.', '-', ':'], StringSplitOptions.RemoveEmptyEntries))
             {

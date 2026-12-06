@@ -60,6 +60,22 @@ public class MentionDetectorTests
     }
 
     [Fact]
+    public void OtherUsersAtWord_StillMatchesNonAsciiKeyword() =>
+        Assert.True(Mentions("@john今晚上線", Ming(keys: ["上線"])));
+
+    [Fact]
+    public void OtherUsersAtWord_StillMatchesNonAsciiFirstName() =>
+        Assert.True(Mentions("@小明", Ming(firstName: "小明", firstNameCounts: true)));
+
+    [Fact]
+    public void AtAllGluedToText_MatchesNonAsciiKeywordEvenWhenChannelWideNotAllowed() =>
+        Assert.True(Mentions("@all今晚上線", Ming(keys: ["上線"]), channelWideAllowed: false));
+
+    [Fact]
+    public void ChineseRightAfterMyUsername_IsNotAMention() =>
+        Assert.False(Mentions("@ming的報告", Ming()));
+
+    [Fact]
     public void CustomKeyword_IsCaseInsensitive() =>
         Assert.True(Mentions("DEPLOY", Ming(keys: ["Deploy"])));
 
