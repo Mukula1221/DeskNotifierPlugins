@@ -404,6 +404,26 @@ public class MattermostApiTests
     }
 
     [Fact]
+    public async Task User_NotFound_IsNull()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/users/u404", "{}", HttpStatusCode.NotFound);
+        using var api = await SignedInAsync(handler);
+
+        Assert.Null(await api.GetUserAsync("u404", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task User_ServerDown_Throws()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/users/u2", "{}", HttpStatusCode.ServiceUnavailable);
+        using var api = await SignedInAsync(handler);
+
+        await Assert.ThrowsAsync<PluginUnreachableException>(() => api.GetUserAsync("u2", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Thread_Following_ReturnsLastViewedAt()
     {
         var handler = Mattermost();

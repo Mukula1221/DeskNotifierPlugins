@@ -53,7 +53,7 @@ internal static class MentionDetector
         // 名字全小寫時訊息不分大小寫都算，有大寫時要完全相同（mention_keywords.go:66-69）
         if (me.Mentions.FirstNameCounts && me.FirstName.Length > 0) keywords.Add(me.FirstName);
 
-        // @here 一律照算，不看使用者在線上還是離開（使用者決定，網頁版會看）
+        // @here 一律照算，不看使用者在線上還是離開（使用者決定，伺服器會看，mention_keywords.go）
         if (channelWideAllowed)
         {
             foreach (var keyword in ChannelWideKeywords) keywords.Add(keyword);

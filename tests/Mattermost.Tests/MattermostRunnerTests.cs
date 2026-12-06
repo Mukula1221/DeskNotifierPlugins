@@ -376,6 +376,21 @@ public class MattermostRunnerTests
         Assert.Equal("lin 私訊你", Assert.Single(run.Context.Items).Title);
     }
 
+    // 只有查不到這個人才用備用名稱。斷網時寄件人會變成「有人」留在清單裡，要停下來讓主程式重試
+    [Fact]
+    public async Task Live_SenderLookupFails_ThrowsInsteadOfFallback()
+    {
+        await using var run = new Harness();
+        run.Api.Errors["GetUser u2"] = new PluginUnreachableException("連不到主機，請確認有沒有連上公司網路或 VPN");
+        await run.StartCaughtUpAsync();
+
+        run.Events.Push(Live(PostOf("p1", "d1", T + 1000), "D"));
+
+        // 沒丟例外的話執行不會結束，限時才不會卡住
+        await Assert.ThrowsAsync<PluginUnreachableException>(() => run.Running.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Empty(run.Context.Items);
+    }
+
     [Fact]
     public async Task Live_SenderLookedUpOncePerRun()
     {
@@ -831,16 +846,33 @@ public class MattermostRunnerTests
         Assert.NotEqual(run.Events.Tokens[0], run.Events.Tokens[1]);
     }
 
+    // 密碼剛剛才登入成功，連線還被拒跟密碼無關，和 REST 再 401 一樣不能讓主程式以為密碼錯了
     [Fact]
-    public async Task ConnectionRejectedTwice_ThrowsSignIn()
+    public async Task ConnectionRejectedTwice_ThrowsUnreachable()
     {
         await using var run = new Harness();
         run.Events.OnConnect = _ => [new Unauthorized()];
 
         run.Start();
 
-        await Assert.ThrowsAsync<PluginSignInException>(() => run.Running);
+        var ex = await Assert.ThrowsAsync<PluginUnreachableException>(() => run.Running);
+        Assert.Equal("主機拒絕了要求（HTTP 401）", ex.Message);
         Assert.Equal(2, run.Api.SignInCount);
+    }
+
+    [Fact]
+    public async Task ConnectionRejected_ReSignInRejected_ThrowsSignIn()
+    {
+        await using var run = new Harness();
+        run.Tokens.Set(run.Api.Server, "ming", run.Api.IssueToken());
+        run.Api.RejectSignIn = true;
+        run.Events.OnConnect = _ => [new Unauthorized()];
+
+        run.Start();
+
+        var ex = await Assert.ThrowsAsync<PluginSignInException>(() => run.Running);
+        Assert.Equal("帳號或密碼錯誤", ex.Message);
+        Assert.Equal(1, run.Api.SignInCount);
     }
 
     [Fact]

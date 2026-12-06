@@ -114,8 +114,8 @@ internal sealed class FakeMattermostApi : IMattermostApi
         Authorized<IReadOnlyList<Post>>($"GetPosts {channelId} {sinceMs}", ct,
             () => [.. Posts.Where(p => p.ChannelId == channelId && p.CreateAt > sinceMs).OrderBy(p => p.CreateAt)]);
 
-    public Task<User> GetUserAsync(string userId, CancellationToken ct) =>
-        Authorized($"GetUser {userId}", ct, () => Users.TryGetValue(userId, out var user) ? user : throw new PluginUnreachableException("主機拒絕了要求（HTTP 404）"));
+    public Task<User?> GetUserAsync(string userId, CancellationToken ct) =>
+        Authorized($"GetUser {userId}", ct, () => Users.GetValueOrDefault(userId));
 
     public Task<ThreadState?> GetThreadAsync(string teamId, string rootId, CancellationToken ct) =>
         Authorized($"GetThread {teamId} {rootId}", ct, () => Threads.GetValueOrDefault(rootId));

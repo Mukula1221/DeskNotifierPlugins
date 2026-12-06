@@ -56,7 +56,8 @@ internal static class NotificationFactory
         return new Uri($"{root}/{Uri.EscapeDataString(teamName)}/pl/{Uri.EscapeDataString(postId)}");
     }
 
-    // 沒有文字時照網頁版：先看有沒有檔案，再依序取「第一個」附件的 fallback、pretext、text。第一個附件沒有文字時不往後找
+    // 先看檔案、再看附件是設計文件第 5 節定的順序（使用者的決定），不是照網頁版，不要照網頁版改
+    // 附件照網頁版依序取「第一個」附件的 fallback、pretext、text。第一個附件沒有文字時不往後找
     private static string BodyOf(Post post)
     {
         if (!string.IsNullOrWhiteSpace(post.Message)) return post.Message;

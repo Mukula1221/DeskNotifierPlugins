@@ -16,7 +16,7 @@ namespace DeskNotifier.Plugins.Mattermost;
 /// </summary>
 internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, TokenCache tokens, TimeProvider time)
 {
-    private const string WrongPassword = "帳號或密碼錯誤";
+    private const string Rejected401 = "主機拒絕了要求（HTTP 401）";
 
     // 主機的 MaxNotificationsPerChannel 預設值，用戶端讀不到實際設定（筆記第 1 題）
     private const int ChannelWideMemberLimit = 1000;
@@ -73,7 +73,8 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
 
                 var gotHello = end == ListenEnd.RejectedAfterHello;
                 // 用密碼重新登入後，新的 token 連線還是被拒，不要一直重試
-                if (!gotHello && rejectedBeforeHello) throw new PluginSignInException(WrongPassword);
+                // 密碼剛剛才登入成功，這次被拒和密碼無關，不能讓主程式以為密碼錯了而停止重試
+                if (!gotHello && rejectedBeforeHello) throw new PluginUnreachableException(Rejected401);
 
                 rejectedBeforeHello = !gotHello;
                 await SignInAgainAsync(ct);
@@ -155,7 +156,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             catch (MattermostUnauthorizedException)
             {
                 // 密碼剛剛才登入成功，這次的 401 和密碼無關，不能讓主程式以為密碼錯了而停止重試
-                throw new PluginUnreachableException("主機拒絕了要求（HTTP 401）");
+                throw new PluginUnreachableException(Rejected401);
             }
         }
     }
@@ -445,17 +446,11 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     private async Task<User?> FindUserAsync(string userId, CancellationToken ct)
     {
         if (_users.TryGetValue(userId, out var cached)) return cached;
-        try
-        {
-            var user = await CallAsync(t => api.GetUserAsync(userId, t), ct);
-            _users[userId] = user;
-            return user;
-        }
-        catch (PluginUnreachableException)
-        {
-            // 帳號被刪掉之類的查不到，改用備用的名稱。不記住，下一則再查一次
-            return null;
-        }
+
+        // 查不到（null）時呼叫端改用備用的名稱。不記住，下一則再查一次
+        var user = await CallAsync(t => api.GetUserAsync(userId, t), ct);
+        if (user is not null) _users[userId] = user;
+        return user;
     }
 
     // 私訊和群組私訊沒有團隊，用第一個團隊（筆記第 7 題）。一個團隊都沒有時只能打開伺服器首頁

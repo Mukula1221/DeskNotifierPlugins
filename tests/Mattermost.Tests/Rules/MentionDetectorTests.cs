@@ -16,6 +16,7 @@ public class MentionDetectorTests
     [InlineData("@MING 幫我看一下", true)]
     [InlineData("@ming. 好了", true)]
     [InlineData("@ming: 好了", true)]
+    [InlineData("@ming，請看", true)]
     [InlineData("看一下.@ming", true)]
     [InlineData("**@ming**", true)]
     [InlineData("> @ming", true)]
@@ -74,6 +75,15 @@ public class MentionDetectorTests
     [Fact]
     public void ChineseRightAfterMyUsername_IsNotAMention() =>
         Assert.False(Mentions("@ming的報告", Ming()));
+
+    // 筆記第 1 題的推論表：字先被空白切開，含空白的關鍵字永遠比不中
+    [Fact]
+    public void CustomKeyword_WithSpace_NeverMatches() =>
+        Assert.False(Mentions("project x 上線了", Ming(keys: ["project x"])));
+
+    [Fact]
+    public void FirstName_NonAscii_MatchesInsideSentence() =>
+        Assert.True(Mentions("請小明看一下", Ming(firstName: "小明", firstNameCounts: true)));
 
     [Fact]
     public void CustomKeyword_IsCaseInsensitive() =>

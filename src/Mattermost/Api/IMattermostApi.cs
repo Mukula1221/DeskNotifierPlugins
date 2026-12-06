@@ -23,7 +23,8 @@ internal interface IMattermostApi : IDisposable
     /// <summary>建立時間晚於 <paramref name="sinceMs"/> 的訊息，舊的在前。自己分頁，每頁最多 200 則。</summary>
     Task<IReadOnlyList<Post>> GetPostsSinceAsync(string channelId, long sinceMs, CancellationToken ct);
 
-    Task<User> GetUserAsync(string userId, CancellationToken ct);
+    /// <summary>主機回 404（例如帳號被刪掉）時回傳 null，其他錯誤照常丟例外。</summary>
+    Task<User?> GetUserAsync(string userId, CancellationToken ct);
 
     /// <summary>
     /// 自己追蹤這個討論串時回傳狀態，主機回 404（沒有追蹤或沒有這個討論串）或 403（可能是已經不在那個頻道）時回傳 null。

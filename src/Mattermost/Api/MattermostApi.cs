@@ -198,9 +198,16 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         return [.. posts.Values.OrderBy(p => p.CreateAt).ThenBy(p => p.Id, StringComparer.Ordinal)];
     }
 
-    public async Task<User> GetUserAsync(string userId, CancellationToken ct)
+    public async Task<User?> GetUserAsync(string userId, CancellationToken ct)
     {
-        using var doc = JsonDocument.Parse(await GetOkAsync($"api/v4/users/{Uri.EscapeDataString(userId)}", ct));
+        var reply = await SendAsync(HttpMethod.Get, $"api/v4/users/{Uri.EscapeDataString(userId)}", null, authorized: true, ct);
+        if (reply.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        Ensure(reply);
+        using var doc = JsonDocument.Parse(reply.Body);
         var user = doc.RootElement;
         return new User(Str(user, "id"), Str(user, "username"), Str(user, "first_name"), Str(user, "last_name"), Str(user, "nickname"));
     }
