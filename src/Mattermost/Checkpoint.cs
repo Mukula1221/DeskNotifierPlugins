@@ -13,7 +13,7 @@ internal sealed record UnreadEntry(string PostId, string ChannelId, string RootI
 /// <param name="Unread">送過、還沒看過的通知，舊的在前。</param>
 internal sealed record Checkpoint(long LastPostAt, IReadOnlyList<UnreadEntry> Unread)
 {
-    // 跟主程式「通知」清單的上限一樣。比清單少的話，早一點的通知在網頁看過後收不回
+    // 同時超過 1000 則未讀的情況很少；記太多的話，重新連線時要問主機的也跟著變多
     public const int MaxUnread = 1000;
 
     private const int Version = 1;

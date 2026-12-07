@@ -637,7 +637,7 @@ public class MattermostRunnerTests
     }
 
     [Fact]
-    public async Task PostDeleted_MarksRead_TwiceIsFine()
+    public async Task PostDeleted_MarksDeleted_TwiceIsFine()
     {
         await using var run = new Harness();
         await run.StartCaughtUpAsync();
@@ -647,14 +647,14 @@ public class MattermostRunnerTests
         run.Events.Push(new PostDeleted("p1", ""), new PostDeleted("p1", ""));
         await run.SettleAsync();
 
-        Assert.Contains("MarkRead p1", run.Context.Calls);
+        Assert.Contains("MarkDeleted p1", run.Context.Calls);
         Assert.Empty(Checkpoint.TryParse(run.Context.Checkpoint)!.Unread);
         Assert.False(run.Running.IsCompleted);
     }
 
     // 刪掉討論串第一則時，主機只推第一則（筆記第 5 題）
     [Fact]
-    public async Task PostDeleted_ThreadRoot_AlsoMarksItsReplies()
+    public async Task PostDeleted_ThreadRoot_AlsoDeletesItsReplies()
     {
         await using var run = new Harness();
         await run.StartCaughtUpAsync();
@@ -664,7 +664,7 @@ public class MattermostRunnerTests
         run.Events.Push(new PostDeleted("r1", ""), new PostDeleted("p2", "r2"));
         await run.SettleAsync();
 
-        Assert.Equal(["MarkRead r1", "MarkRead p1", "MarkRead p2"], run.Context.Calls.Where(c => c.StartsWith("MarkRead")));
+        Assert.Equal(["MarkDeleted r1", "MarkDeleted p1", "MarkDeleted p2"], run.Context.Calls.Where(c => c.StartsWith("MarkDeleted")));
         Assert.Empty(Checkpoint.TryParse(run.Context.Checkpoint)!.Unread);
     }
 

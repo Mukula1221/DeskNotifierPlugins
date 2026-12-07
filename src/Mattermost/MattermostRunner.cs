@@ -398,7 +398,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
 
     private void HandleDeleted(PostDeleted deleted)
     {
-        _context.MarkRead(deleted.PostId);
+        _context.MarkDeleted(deleted.PostId);
 
         // 刪掉討論串第一則時，主機連回覆一起刪，但只推第一則（筆記第 5 題）
         var gone = _checkpoint!.Unread
@@ -408,7 +408,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
 
         foreach (var entry in gone)
         {
-            if (entry.PostId != deleted.PostId) _context.MarkRead(entry.PostId);
+            if (entry.PostId != deleted.PostId) _context.MarkDeleted(entry.PostId);
             _checkpoint = _checkpoint.WithoutUnread(entry.PostId);
         }
 

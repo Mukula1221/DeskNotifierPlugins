@@ -21,6 +21,13 @@ public class MattermostPluginTests
         Assert.Equal("工具開著時，Mattermost 不會把你當成離線。手機推播設成只有離線時才推，就會收不到。", account.Help);
     }
 
+    [Fact] public void Info_NeedsHost020()
+    {
+        var info = new MattermostPlugin().Info;
+        Assert.Equal(new Version(0, 2, 0), info.Version);
+        Assert.Equal(new Version(0, 2, 0), info.MinimumHostVersion);
+    }
+
     [Fact] public void Threads_IsOnByDefault() => Assert.Equal("true", new MattermostPlugin().Fields.Single(f => f.Key == "threads").Default);
 
     [Fact] public void QuietChannels_IsOptionalMultiChoiceLoadedFromServer()
