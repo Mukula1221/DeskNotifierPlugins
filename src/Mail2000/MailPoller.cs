@@ -1,0 +1,179 @@
+using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.PluginSdk;
+
+namespace DeskNotifier.Plugins.Mail2000;
+
+internal sealed record MailSettings(string Account, IReadOnlyCollection<string> SkippedFolders, Uri OpenUri);
+
+/// <summary>查一輪：讀新信、決定哪些要跳、收掉在別的地方處理過的。不存狀態，上一輪的位置全在 checkpoint 裡。</summary>
+internal sealed class MailPoller(IMailServer server, MailSettings settings, TimeProvider time, Action<string> log)
+{
+    public const int MaxNewPerFolder = 200;
+
+    /// <summary>這一輪的第一個指令（列資料夾）成功了沒有。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
+    public bool HasListedFolders { get; private set; }
+
+    public async Task<PollResult> PollAsync(string? checkpoint, CancellationToken ct)
+    {
+        var all = await server.ListFoldersAsync(ct);
+        HasListedFolders = true;
+
+        var watched = FolderSelection.Watched(all, settings.SkippedFolders);
+        var now = time.GetUtcNow();
+        var previous = Checkpoint.Parse(checkpoint);
+        var positions = new Dictionary<string, FolderPosition>();
+
+        if (previous is null)
+        {
+            foreach (var folder in watched)
+            {
+                if (await PositionOfAsync(folder, all, ct) is { } position) positions[folder.FullName] = position;
+            }
+
+            return new PollResult(new Checkpoint(now, positions, [], []).Serialize(), []);
+        }
+
+        var context = new RuleContext(settings.Account, now, previous.LastPollAt, previous.RecentMessageIdHashes.ToHashSet());
+        var found = new List<(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash)>();
+        var hashesThisPoll = new HashSet<string>();
+
+        foreach (var folder in watched)
+        {
+            previous.Folders.TryGetValue(folder.FullName, out var last);
+            var path = FolderSelection.DisplayPath(folder, all);
+
+            var position = await PositionOfAsync(folder, all, ct);
+            if (position is null)
+            {
+                // 下一輪從上次的位置接著讀，打不開的這段時間到的信才不會漏
+                if (last is not null) positions[folder.FullName] = last;
+                continue;
+            }
+
+            var from = last?.UidNext ?? 1;
+            if (last is not null && last.UidValidity != position.UidValidity)
+            {
+                log($"{path}：資料夾重建過，當成新的資料夾");
+                from = 1;
+            }
+
+            var next = last is not null && last.UidValidity == position.UidValidity ? Math.Max(last.UidNext, position.UidNext) : position.UidNext;
+            if (position.UidNext <= from)
+            {
+                positions[folder.FullName] = new FolderPosition(position.UidValidity, next);
+                continue;
+            }
+
+            IReadOnlyList<MailSummary> mails;
+            try
+            {
+                mails = await server.FetchNewAsync(folder.FullName, from, MaxNewPerFolder, ct);
+            }
+            catch (FolderUnavailableException e)
+            {
+                ThrowIfInbox(folder, e);
+                log($"{path}：資料夾打不開，這一輪跳過");
+                if (last is not null) positions[folder.FullName] = last;
+                continue;
+            }
+
+            if (mails.Count >= MaxNewPerFolder && mails[0].Uid > from)
+            {
+                // UID 中間可能有刪掉的空號，所以只能說最多
+                log($"{path}：新信超過 {MaxNewPerFolder} 封，只看最新的 {MaxNewPerFolder} 封，跳過較舊的最多 {mails[0].Uid - from} 封");
+            }
+
+            var (moved, tooOld) = (0, 0);
+            foreach (var mail in mails)
+            {
+                var reason = MailRules.Check(mail, context);
+                var hash = MailRules.HashMessageId(mail.MessageId);
+
+                // 過濾規則把同一封信複製到兩個資料夾時，只跳先查到的
+                if (reason is null && hash is not null && !hashesThisPoll.Add(hash)) reason = SkipReason.AlreadyNotified;
+
+                switch (reason)
+                {
+                    case null:
+                        var tracked = new TrackedMail(folder.FullName, position.UidValidity, mail.Uid);
+                        var item = MailNotifications.Create(tracked.Id, mail, folder.Role == FolderRole.Inbox ? null : path, settings.OpenUri);
+                        found.Add((item, mail.ReceivedAt, tracked, hash));
+                        break;
+                    case SkipReason.MovedOld or SkipReason.AlreadyNotified:
+                        moved++;
+                        break;
+                    case SkipReason.TooOld:
+                        tooOld++;
+                        break;
+                }
+            }
+
+            if (moved > 0) log($"{path}：跳過 {moved} 封搬來的舊信");
+            if (tooOld > 0) log($"{path}：跳過 {tooOld} 封 30 天前的信");
+
+            // FETCH 和 STATUS 之間才到的信也讀到了，位置要跟著往後，不然下一輪會再跳一次
+            var fetchedNext = mails.Count > 0 ? mails[^1].Uid + 1 : 0;
+            positions[folder.FullName] = new FolderPosition(position.UidValidity, Math.Max(next, fetchedNext));
+        }
+
+        var (kept, readElsewhere) = await CheckTrackedAsync(previous.Unread, watched, ct);
+        var sorted = found.OrderBy(f => f.ReceivedAt).ToList();
+
+        var result = new Checkpoint(
+            now,
+            positions,
+            [.. kept, .. sorted.Select(f => f.Tracked)],
+            [.. previous.RecentMessageIdHashes, .. sorted.Select(f => f.Hash).OfType<string>()]);
+        return new PollResult(result.Serialize(), [.. sorted.Select(f => f.Item)]) { ReadElsewhere = readElsewhere };
+    }
+
+    // 自建資料夾打不開回傳 null，收件夾打不開就整輪失敗
+    private async Task<FolderPosition?> PositionOfAsync(MailFolder folder, IReadOnlyList<MailFolder> all, CancellationToken ct)
+    {
+        try
+        {
+            return await server.GetPositionAsync(folder.FullName, ct);
+        }
+        catch (FolderUnavailableException e)
+        {
+            ThrowIfInbox(folder, e);
+            log($"{FolderSelection.DisplayPath(folder, all)}：資料夾打不開，這一輪跳過");
+            return null;
+        }
+    }
+
+    private static void ThrowIfInbox(MailFolder folder, FolderUnavailableException error)
+    {
+        if (folder.Role == FolderRole.Inbox) throw new PluginUnreachableException("登入成功，但是收件夾打不開", error);
+    }
+
+    private async Task<(List<TrackedMail> Kept, List<string> ReadElsewhere)> CheckTrackedAsync(
+        IReadOnlyList<TrackedMail> tracked, IReadOnlyList<MailFolder> watched, CancellationToken ct)
+    {
+        var watchedNames = watched.Select(f => f.FullName).ToHashSet();
+        var states = new Dictionary<string, FolderStates?>();
+        foreach (var group in tracked.GroupBy(t => t.Folder))
+        {
+            // 資料夾被刪、被改名，或使用者剛勾成不用跳通知：不再查，直接收掉
+            states[group.Key] = watchedNames.Contains(group.Key)
+                ? await server.GetStatesAsync(group.Key, [.. group.Select(t => t.Uid).Distinct()], ct)
+                : null;
+        }
+
+        // 照原本的順序走，checkpoint 超過上限時留下的才會是最新的
+        var kept = new List<TrackedMail>();
+        var readElsewhere = new List<string>();
+        foreach (var mail in tracked)
+        {
+            var isStillUnread = states[mail.Folder] is { } folder
+                && folder.UidValidity == mail.UidValidity
+                && folder.States.TryGetValue(mail.Uid, out var state)
+                && !state.IsSeen && !state.IsDeleted;
+            if (isStillUnread) kept.Add(mail);
+            else readElsewhere.Add(mail.Id);
+        }
+
+        return (kept, readElsewhere);
+    }
+}

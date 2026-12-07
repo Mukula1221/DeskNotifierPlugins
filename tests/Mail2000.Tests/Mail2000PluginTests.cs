@@ -1,5 +1,8 @@
 using DeskKit.Forms;
+using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.PluginSdk;
 using DeskNotifier.PluginSdk.Testing;
+using Microsoft.Extensions.Time.Testing;
 
 namespace DeskNotifier.Plugins.Mail2000.Tests;
 
@@ -65,4 +68,208 @@ public class Mail2000PluginTests
     private static TimeSpan GetInterval(FieldValues values) =>
         (TimeSpan)typeof(Mail2000Plugin).GetMethod("GetInterval", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(new Mail2000Plugin(), [values])!;
+
+    private const string Password = "pw-secret-456";
+    private const string Unreachable = "連不到信箱主機，請確認網址，或有沒有連上公司網路";
+    private static readonly DateTimeOffset Start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
+
+    private static FieldValues Values() => new(
+        new Dictionary<string, string>
+        {
+            ["server"] = "https://mail.example.com/webmail", ["account"] = "ming@example.com", ["interval"] = "1", ["skipFolders"] = "[]",
+        },
+        key => key == "password" ? Password : null);
+
+    private static (FakeMailbox Mailbox, FakeTimeProvider Time, Mail2000Plugin Plugin) Create()
+    {
+        var mailbox = new FakeMailbox().AddFolder("INBOX", FolderRole.Inbox);
+        var time = new FakeTimeProvider(Start);
+        return (mailbox, time, new Mail2000Plugin(mailbox.Connect, time));
+    }
+
+    // 開始執行，等第一輪補漏完成
+    private static async Task<(Task Running, CancellationTokenSource Stop)> StartAsync(Mail2000Plugin plugin, RecordingContext context)
+    {
+        var stop = new CancellationTokenSource();
+        var running = Task.Run(() => plugin.RunAsync(context, stop.Token));
+        await context.WaitForAsync(c => c.Contains("CatchUpFinished"));
+        return (running, stop);
+    }
+
+    private static async Task StopAsync(Task running, CancellationTokenSource stop)
+    {
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        stop.Dispose();
+    }
+
+    // 插件在等下一輪的時候才推時間才有用，所以一直推到 isEnough 成立
+    private static async Task AdvanceUntilAsync(FakeTimeProvider time, Func<bool> isEnough)
+    {
+        var giveUp = DateTime.UtcNow.AddSeconds(10);
+        while (!isEnough())
+        {
+            if (DateTime.UtcNow > giveUp) throw new TimeoutException("等了 10 秒還沒有等到");
+            time.Advance(TimeSpan.FromMinutes(1));
+            await Task.Delay(20);
+        }
+    }
+
+    private static int Count(RecordingContext context, string name) => context.Calls.Count(c => c == name || c.StartsWith($"{name} "));
+
+    [Fact]
+    public async Task TwoPolls_SignInOnce()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(Values());
+        var (running, stop) = await StartAsync(plugin, context);
+
+        mailbox.Deliver("INBOX", time.GetUtcNow().AddMinutes(1), subject: "第二輪才到");
+        await AdvanceUntilAsync(time, () => Count(context, "Publish") == 1);
+        await StopAsync(running, stop);
+
+        Assert.Equal(1, mailbox.SignIns);
+        Assert.Contains("1 SignIn mail.example.com", mailbox.Calls);
+        Assert.Single(mailbox.Connections);
+        Assert.True(mailbox.Connections[0].IsDisposed);
+        Assert.Equal(["Log 登入信箱"], context.Calls.Where(c => c.StartsWith("Log")));
+        Assert.Equal("第二輪才到", Assert.Single(context.Items).Body);
+        PluginContractChecks.CheckCalls(context);
+    }
+
+    [Fact]
+    public async Task DroppedConnection_AtTheFirstCommand_ReconnectsOnceInTheSamePoll()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(Values());
+        var (running, stop) = await StartAsync(plugin, context);
+
+        // 兩輪之間主機切斷閒置的連線
+        mailbox.Connections[0].Fail("ListFolders", new IOException("connection reset by mail.example.com"));
+        mailbox.Deliver("INBOX", time.GetUtcNow().AddMinutes(1));
+        await AdvanceUntilAsync(time, () => Count(context, "Publish") == 1);
+
+        Assert.False(running.IsCompleted);
+        Assert.Equal(2, mailbox.SignIns);
+        var calls = mailbox.Calls.ToList();
+        Assert.True(calls.IndexOf("1 Dispose") < calls.IndexOf("2 SignIn mail.example.com"), string.Join("、", calls));
+        Assert.Single(context.Calls, c => c == "ReportConnected");
+        Assert.Contains("Log 沿用的連線斷了，重新連線", context.Calls);
+        await StopAsync(running, stop);
+        Assert.All(mailbox.Connections, c => Assert.True(c.IsDisposed));
+    }
+
+    [Fact]
+    public async Task DroppedConnection_AndReconnectFails_IsUnreachable()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(Values());
+        var (running, stop) = await StartAsync(plugin, context);
+
+        mailbox.OnConnect = server => server.Fail("ListFolders", new IOException("still down"));
+        mailbox.Connections[0].Fail("ListFolders", new IOException("connection reset"));
+        await AdvanceUntilAsync(time, () => running.IsCompleted);
+
+        var error = await Assert.ThrowsAsync<PluginUnreachableException>(() => running);
+        Assert.Equal(Unreachable, error.Message);
+        Assert.Equal(2, mailbox.SignIns);
+        Assert.Equal(2, mailbox.Connections.Count);
+        Assert.All(mailbox.Connections, c => Assert.True(c.IsDisposed));
+        stop.Dispose();
+    }
+
+    [Fact]
+    public async Task DroppedConnection_AfterTheFirstCommand_IsUnreachableWithoutReconnecting()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(Values());
+        var (running, stop) = await StartAsync(plugin, context);
+
+        mailbox.Connections[0].Fail("GetPosition", new IOException("connection reset"));
+        await AdvanceUntilAsync(time, () => running.IsCompleted);
+
+        var error = await Assert.ThrowsAsync<PluginUnreachableException>(() => running);
+        Assert.Equal(Unreachable, error.Message);
+        Assert.Equal(1, mailbox.SignIns);
+        stop.Dispose();
+    }
+
+    [Fact]
+    public async Task WrongPassword_IsSignIn_AndSignsInOnce()
+    {
+        var (mailbox, _, plugin) = Create();
+        mailbox.OnConnect = server => server.Fail("SignIn", new MailKit.Security.AuthenticationException("bad password for ming"));
+
+        var run = await Assert.ThrowsAsync<PluginSignInException>(() => plugin.RunAsync(new RecordingContext(Values()), CancellationToken.None));
+
+        Assert.Equal("帳號或密碼錯誤", run.Message);
+        Assert.Equal(1, mailbox.SignIns);
+        Assert.True(mailbox.Connections[0].IsDisposed);
+
+        var test = await Assert.ThrowsAsync<PluginSignInException>(() => plugin.TestConnectionAsync(Values(), CancellationToken.None));
+        Assert.Equal("帳號或密碼錯誤", test.Message);
+        Assert.Equal(2, mailbox.SignIns);
+    }
+
+    [Fact]
+    public async Task LoadChoices_ListsFoldersAsATree()
+    {
+        var (mailbox, _, plugin) = Create();
+        mailbox.AddFolder("專案").AddFolder("專案/客戶A").AddFolder("Trash", FolderRole.Trash).AddFolder("電子報");
+
+        var choices = await plugin.LoadChoicesAsync("skipFolders", Values(), CancellationToken.None);
+
+        Assert.Equal(
+            [("專案", "專案", null), ("專案/客戶A", "客戶A", "專案"), ("電子報", "電子報", (string?)null)],
+            choices.Select(c => (c.Value, c.Label, c.Parent)));
+        Assert.Equal(["1 SignIn mail.example.com", "1 ListFolders", "1 SignOut", "1 Dispose"], mailbox.Calls);
+    }
+
+    [Fact]
+    public async Task LoadChoices_ForAnotherField_Throws()
+    {
+        var (mailbox, _, plugin) = Create();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => plugin.LoadChoicesAsync("interval", Values(), CancellationToken.None));
+
+        Assert.Empty(mailbox.Connections);
+    }
+
+    private const string HiddenSubject = "機密主旨-不能出現-123";
+    private const string HiddenName = "寄件人名稱-不能出現-456";
+    private const string HiddenAddress = "sender-hidden-789@example.com";
+
+    [Fact]
+    public async Task ContractChecks()
+    {
+        var (mailbox, time, plugin) = Create();
+        mailbox.AddFolder("專案");
+        var first = new RecordingContext(Values());
+        await StopAsync(await StartAsync(plugin, first));
+        mailbox.Deliver("專案", time.GetUtcNow(), subject: "關機時到的");
+        var second = new RecordingContext(Values(), first.Checkpoint);
+        await StopAsync(await StartAsync(plugin, second));
+
+        Assert.Equal("[專案] 關機時到的", Assert.Single(second.Items).Body);
+        Assert.True(second.Items[0].IsCatchUp);
+        PluginContractChecks.CheckCalls(first);
+        PluginContractChecks.CheckCalls(second);
+
+        await PluginContractChecks.CheckStopsQuicklyAsync(Create().Plugin, Values(), TimeSpan.FromSeconds(10));
+        var (hanging, _, hangingPlugin) = Create();
+        hanging.Hangs = true;
+        await PluginContractChecks.CheckStopsQuicklyAsync(hangingPlugin, Values(), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1));
+
+        // 每次列資料夾都多一封會跳的信，和一封主旨、寄件人都是秘密的搬來的舊信：舊信會讀到，但是不能跑進 log 和 checkpoint
+        var (secrets, secretsTime, secretsPlugin) = Create();
+        secrets.BeforeList = () =>
+        {
+            secrets.Deliver("INBOX", secretsTime.GetUtcNow(), subject: "可以出現的主旨", fromName: "王小明");
+            secrets.Deliver("INBOX", secretsTime.GetUtcNow().AddDays(-7), HiddenSubject, HiddenName, HiddenAddress);
+        };
+        await PluginContractChecks.CheckNeverLogsSecretsAsync(secretsPlugin, Values(), [Password, HiddenSubject, HiddenName, HiddenAddress]);
+        Assert.Contains(secrets.Calls, c => c.Contains("FetchNew"));
+    }
+
+    private static Task StopAsync((Task Running, CancellationTokenSource Stop) started) => StopAsync(started.Running, started.Stop);
 }

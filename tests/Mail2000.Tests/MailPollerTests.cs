@@ -1,0 +1,362 @@
+using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.PluginSdk;
+using Microsoft.Extensions.Time.Testing;
+
+namespace DeskNotifier.Plugins.Mail2000.Tests;
+
+public class MailPollerTests
+{
+    private static readonly DateTimeOffset Start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
+    private static readonly Uri Open = new("https://mail.example.com/webmail");
+    private const string Account = "ming@example.com";
+
+    private readonly FakeMailbox _mailbox = new FakeMailbox().AddFolder("INBOX", FolderRole.Inbox);
+    private readonly FakeTimeProvider _time = new(Start);
+    private readonly List<string> _log = [];
+
+    private DateTimeOffset Now => _time.GetUtcNow();
+
+    // 每一輪都用新的連線，順便確認 MailPoller 不靠連線記東西
+    private Task<PollResult> PollAsync(string? checkpoint, params string[] skipped) =>
+        new MailPoller(_mailbox.Connect(), new MailSettings(Account, skipped, Open), _time, _log.Add).PollAsync(checkpoint, CancellationToken.None);
+
+    // 下一輪是一分鐘之後
+    private async Task<string> PollAndWaitAsync(string? checkpoint, params string[] skipped)
+    {
+        var result = await PollAsync(checkpoint, skipped);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        return result.Checkpoint;
+    }
+
+    private static Checkpoint Parsed(PollResult result) => Checkpoint.Parse(result.Checkpoint)!;
+
+    [Fact]
+    public async Task FirstPoll_OnlyRemembersPositions()
+    {
+        _mailbox.AddFolder("專案");
+        _mailbox.Deliver("INBOX", Now.AddMinutes(-1));
+        _mailbox.Deliver("INBOX", Now.AddMinutes(-1));
+        _mailbox.Deliver("專案", Now.AddMinutes(-1));
+
+        var result = await PollAsync(null);
+
+        Assert.Empty(result.Items);
+        Assert.Empty(result.ReadElsewhere);
+        Assert.DoesNotContain(_mailbox.Calls, c => c.Contains("FetchNew") || c.Contains("GetStates"));
+        var checkpoint = Parsed(result);
+        Assert.Equal(new FolderPosition(1, 3), checkpoint.Folders["INBOX"]);
+        Assert.Equal(new FolderPosition(1, 2), checkpoint.Folders["專案"]);
+        Assert.Equal(Start, checkpoint.LastPollAt);
+        Assert.Empty(checkpoint.Unread);
+        Assert.Empty(checkpoint.RecentMessageIdHashes);
+    }
+
+    [Fact]
+    public async Task NewInboxMail_IsNotified()
+    {
+        _mailbox.Deliver("INBOX", Now.AddDays(-2));
+        var checkpoint = await PollAndWaitAsync(null);
+        var sent = Now.AddMinutes(-2);
+        var uid = _mailbox.Deliver("INBOX", Now, subject: "測試環境好了", fromName: "王小明", messageId: "abc@example.com", sent: sent);
+
+        var result = await PollAsync(checkpoint);
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal($"1:{uid}:INBOX", item.Id);
+        Assert.Equal("王小明", item.Title);
+        Assert.Equal("測試環境好了", item.Body);
+        Assert.Equal(sent, item.Time);
+        Assert.Equal(Open, item.OpenUri);
+        Assert.Equal(MailNotifications.Kind, item.Kind);
+        Assert.Contains(_mailbox.Calls, c => StripConnection(c) == "FetchNew INBOX 2 200");
+        var next = Parsed(result);
+        Assert.Equal([new TrackedMail("INBOX", 1, uid)], next.Unread);
+        Assert.Equal([MailRules.HashMessageId("abc@example.com")!], next.RecentMessageIdHashes);
+        Assert.Equal(new FolderPosition(1, 3), next.Folders["INBOX"]);
+        Assert.Equal(Start.AddMinutes(1), next.LastPollAt);
+    }
+
+    [Fact]
+    public async Task MailFiledIntoAUserFolder_IsNotified_WithThePath()
+    {
+        _mailbox.AddFolder("專案").AddFolder("專案/客戶A");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("INBOX", Now, subject: "午餐");
+        _mailbox.Deliver("專案/客戶A", Now.AddSeconds(-30), subject: "報價");
+
+        var result = await PollAsync(checkpoint);
+
+        // 照收到的時間由舊到新排，不是照資料夾的順序
+        Assert.Equal(["[專案/客戶A] 報價", "午餐"], result.Items.Select(i => i.Body));
+        Assert.Equal("1:1:專案/客戶A", result.Items[0].Id);
+    }
+
+    [Fact]
+    public async Task MailFiledIntoTrash_IsNotNotified()
+    {
+        _mailbox.AddFolder("Deleted", FolderRole.Trash).AddFolder("資源回收筒").AddFolder("垃圾郵件").AddFolder("資源回收筒/舊的");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("Deleted", Now);
+        _mailbox.Deliver("資源回收筒", Now);
+        _mailbox.Deliver("垃圾郵件", Now);
+        _mailbox.Deliver("資源回收筒/舊的", Now);
+
+        var result = await PollAsync(checkpoint);
+
+        Assert.Empty(result.Items);
+        Assert.All(_mailbox.Calls, c => Assert.DoesNotContain("回收筒", c));
+        Assert.All(_mailbox.Calls, c => Assert.DoesNotContain("Deleted", c));
+        Assert.All(_mailbox.Calls, c => Assert.DoesNotContain("垃圾郵件", c));
+    }
+
+    [Fact]
+    public async Task SkippedFolderAndItsSubfolders_AreNotPolled()
+    {
+        _mailbox.AddFolder("電子報").AddFolder("電子報/廠商A").AddFolder("專案");
+        var checkpoint = await PollAndWaitAsync(null, "電子報");
+        // 勾了之後才新建的子資料夾也不看
+        _mailbox.AddFolder("電子報/廠商B");
+        _mailbox.Deliver("電子報", Now);
+        _mailbox.Deliver("電子報/廠商A", Now);
+        _mailbox.Deliver("電子報/廠商B", Now);
+        _mailbox.Deliver("專案", Now, subject: "要看的");
+
+        var result = await PollAsync(checkpoint, "電子報");
+
+        Assert.Equal(["[專案] 要看的"], result.Items.Select(i => i.Body));
+        Assert.All(_mailbox.Calls, c => Assert.DoesNotContain("電子報", c));
+        Assert.Equivalent(new[] { "INBOX", "專案" }, Parsed(result).Folders.Keys.ToArray());
+    }
+
+    [Fact]
+    public async Task NewFolder_NotifiesNewMail_ButNotOldMailInside()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.AddFolder("報價單");
+        _mailbox.Deliver("報價單", Now.AddDays(-7), subject: "上週的");
+        var fresh = _mailbox.Deliver("報價單", Now, subject: "剛到的");
+
+        var result = await PollAsync(checkpoint);
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal($"1:{fresh}:報價單", item.Id);
+        Assert.Contains(_mailbox.Calls, c => StripConnection(c) == "FetchNew 報價單 1 200");
+        Assert.Contains("報價單：跳過 1 封搬來的舊信", _log);
+        Assert.Equal(new FolderPosition(1, 3), Parsed(result).Folders["報價單"]);
+    }
+
+    [Fact]
+    public async Task ChangedUidValidity_IsTreatedAsANewFolder()
+    {
+        _mailbox.AddFolder("專案", validity: 7);
+        _mailbox.Deliver("專案", Now.AddDays(-3), subject: "舊的");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.SetValidity("專案", 8);
+        var fresh = _mailbox.Deliver("專案", Now, subject: "新的");
+
+        var result = await PollAsync(checkpoint);
+
+        // 從 UID 1 開始讀，舊信被「搬來的舊信」擋掉，沒有整個資料夾跳出來
+        Assert.Contains(_mailbox.Calls, c => StripConnection(c) == "FetchNew 專案 1 200");
+        var item = Assert.Single(result.Items);
+        Assert.Equal($"8:{fresh}:專案", item.Id);
+        Assert.Single(_log, l => l.Contains("專案") && l.Contains("重建"));
+        Assert.Equal(new FolderPosition(8, 3), Parsed(result).Folders["專案"]);
+    }
+
+    [Fact]
+    public async Task MailMovedAfterBeingNotified_IsRetractedAndNotNotifiedAgain()
+    {
+        _mailbox.AddFolder("專案");
+        var checkpoint = await PollAndWaitAsync(null);
+        var received = Now;
+        var uid = _mailbox.Deliver("INBOX", received, messageId: "moved@example.com");
+        var second = await PollAsync(checkpoint);
+        Assert.Single(second.Items);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        // 使用者在網頁把信拖到「專案」：收件夾裡沒了，專案裡多一封同樣 Message-ID、收到時間不變的信
+        _mailbox.RemoveMail("INBOX", uid);
+        _mailbox.Deliver("專案", received, messageId: "moved@example.com");
+        var third = await PollAsync(second.Checkpoint);
+
+        Assert.Empty(third.Items);
+        Assert.Equal([$"1:{uid}:INBOX"], third.ReadElsewhere);
+        Assert.Empty(Parsed(third).Unread);
+        Assert.Contains("專案：跳過 1 封搬來的舊信", _log);
+    }
+
+    [Fact]
+    public async Task SameMailInTwoFolders_IsNotifiedOnce()
+    {
+        _mailbox.AddFolder("專案");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("INBOX", Now, messageId: "same@example.com");
+        _mailbox.Deliver("專案", Now, messageId: "same@example.com");
+
+        var result = await PollAsync(checkpoint);
+
+        Assert.Equal(["1:1:INBOX"], result.Items.Select(i => i.Id));
+        var next = Parsed(result);
+        Assert.Single(next.Unread);
+        Assert.Single(next.RecentMessageIdHashes);
+    }
+
+    [Fact]
+    public async Task ReadDeletedOrGone_AreReadElsewhere()
+    {
+        _mailbox.AddFolder("改名前").AddFolder("壞掉").AddFolder("重建");
+        var checkpoint = await PollAndWaitAsync(null);
+        var seen = _mailbox.Deliver("INBOX", Now);
+        var deleted = _mailbox.Deliver("INBOX", Now);
+        var gone = _mailbox.Deliver("INBOX", Now);
+        var stillUnread = _mailbox.Deliver("INBOX", Now);
+        _mailbox.Deliver("改名前", Now);
+        _mailbox.Deliver("壞掉", Now);
+        _mailbox.Deliver("重建", Now);
+        var second = await PollAsync(checkpoint);
+        Assert.Equal(7, second.Items.Count);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        _mailbox.SetFlags("INBOX", seen, isSeen: true);
+        _mailbox.SetFlags("INBOX", deleted, isDeleted: true);
+        _mailbox.RemoveMail("INBOX", gone);
+        _mailbox.RemoveFolder("改名前");
+        _mailbox.Break("壞掉");
+        _mailbox.SetValidity("重建", 2);
+        var third = await PollAsync(second.Checkpoint);
+
+        Assert.Equivalent(
+            new[] { $"1:{seen}:INBOX", $"1:{deleted}:INBOX", $"1:{gone}:INBOX", "1:1:改名前", "1:1:壞掉", "1:1:重建" },
+            third.ReadElsewhere);
+        Assert.Equal([new TrackedMail("INBOX", 1, stillUnread)], Parsed(third).Unread);
+        Assert.Empty(third.Items);
+    }
+
+    [Fact]
+    public async Task TrackedMailInANowSkippedFolder_IsReadElsewhere()
+    {
+        _mailbox.AddFolder("電子報");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("電子報", Now);
+        var second = await PollAsync(checkpoint);
+        Assert.Single(second.Items);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        var third = await PollAsync(second.Checkpoint, "電子報");
+
+        Assert.Equal(["1:1:電子報"], third.ReadElsewhere);
+        var next = Parsed(third);
+        Assert.Empty(next.Unread);
+        Assert.DoesNotContain("電子報", next.Folders.Keys);
+        Assert.DoesNotContain(_mailbox.Calls, c => c.Contains("GetStates 電子報"));
+    }
+
+    [Fact]
+    public async Task BrokenUserFolder_IsSkipped_OthersStillWork()
+    {
+        _mailbox.AddFolder("專案").AddFolder("報價單");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("專案", Now, subject: "晚點才看得到");
+        _mailbox.Deliver("報價單", Now, subject: "照常");
+        _mailbox.Break("專案");
+
+        var second = await PollAsync(checkpoint);
+
+        Assert.Equal(["[報價單] 照常"], second.Items.Select(i => i.Body));
+        Assert.Single(_log, l => l.StartsWith("專案：") && l.Contains("打不開"));
+        Assert.Equal(new FolderPosition(1, 1), Parsed(second).Folders["專案"]);
+
+        // 修好之後從上次記的位置接著讀，中間到的信不會漏
+        _time.Advance(TimeSpan.FromMinutes(1));
+        _mailbox.Break("專案", false);
+        var third = await PollAsync(second.Checkpoint);
+        Assert.Equal(["[專案] 晚點才看得到"], third.Items.Select(i => i.Body));
+    }
+
+    [Fact]
+    public async Task BrokenInbox_IsUnreachable()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Break("INBOX");
+
+        var first = await Assert.ThrowsAsync<PluginUnreachableException>(() => PollAsync(null));
+        var later = await Assert.ThrowsAsync<PluginUnreachableException>(() => PollAsync(checkpoint));
+
+        Assert.Equal("登入成功，但是收件夾打不開", first.Message);
+        Assert.Equal("登入成功，但是收件夾打不開", later.Message);
+        Assert.IsType<FolderUnavailableException>(later.InnerException);
+    }
+
+    [Fact]
+    public async Task CatchUp_TakesAtMostTheNewest200PerFolder_AndSkipsMailOlderThan30Days()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        // 電腦關了 40 天：前 70 封是 39 天多以前收到的，後 190 封是 10 天前收到的
+        var lastPoll = Now;
+        for (var i = 0; i < 70; i++) _mailbox.Deliver("INBOX", lastPoll.AddHours(1));
+        for (var i = 0; i < 190; i++) _mailbox.Deliver("INBOX", lastPoll.AddDays(30).AddMinutes(i));
+        _time.Advance(TimeSpan.FromDays(40));
+
+        var result = await PollAsync(checkpoint);
+
+        Assert.Contains(_mailbox.Calls, c => StripConnection(c) == "FetchNew INBOX 1 200");
+        Assert.Equal(190, result.Items.Count);
+        Assert.Equal("1:71:INBOX", result.Items[0].Id);
+        Assert.Equal("1:260:INBOX", result.Items[^1].Id);
+        Assert.Contains(_log, l => l.StartsWith("收件夾：") && l.Contains("200 封"));
+        Assert.Contains("收件夾：跳過 10 封 30 天前的信", _log);
+        Assert.Equal(new FolderPosition(1, 261), Parsed(result).Folders["INBOX"]);
+    }
+
+    [Fact]
+    public async Task UnreadableCheckpoint_IsTreatedAsFirstPoll()
+    {
+        _mailbox.AddFolder("專案");
+        _mailbox.Deliver("INBOX", Now);
+        _mailbox.Deliver("專案", Now);
+        var tracked = new Checkpoint(Start, new Dictionary<string, FolderPosition> { ["INBOX"] = new(1, 1) }, [], []).Serialize();
+
+        foreach (var unreadable in new[] { "", "   ", "不是 JSON", """{"v":999}""", tracked.Replace("\"v\":1", "\"v\":0") })
+        {
+            var result = await PollAsync(unreadable);
+
+            Assert.Empty(result.Items);
+            Assert.Empty(result.ReadElsewhere);
+            Assert.Equal(new FolderPosition(1, 2), Parsed(result).Folders["INBOX"]);
+            Assert.Equal(new FolderPosition(1, 2), Parsed(result).Folders["專案"]);
+        }
+
+        Assert.DoesNotContain(_mailbox.Calls, c => c.Contains("FetchNew") || c.Contains("GetStates"));
+    }
+
+    [Fact]
+    public async Task LogNeverContainsSubjectOrSender()
+    {
+        const string Subject = "機密主旨-不能出現-123";
+        const string Name = "寄件人名稱-不能出現-456";
+        const string Address = "sender-hidden-789@example.com";
+        _mailbox.AddFolder("專案", validity: 3).AddFolder("壞掉");
+        _mailbox.Deliver("專案", Now.AddDays(-3), Subject, Name, Address);
+        var checkpoint = await PollAndWaitAsync(null);
+
+        _mailbox.SetValidity("專案", 4);
+        _mailbox.Break("壞掉");
+        _mailbox.Deliver("INBOX", Now.AddDays(-5), Subject, Name, Address);
+        _mailbox.Deliver("INBOX", Now, Subject, Name, Address, isSeen: true);
+        _mailbox.Deliver("INBOX", Now, Subject, Name, Account);
+        _mailbox.Deliver("INBOX", Now.AddDays(-40), Subject, Name, Address);
+        var result = await PollAsync(checkpoint);
+
+        Assert.Empty(result.Items);
+        Assert.NotEmpty(_log);
+        foreach (var secret in new[] { Subject, Name, Address, Account })
+        {
+            Assert.All(_log, line => Assert.DoesNotContain(secret, line));
+            Assert.DoesNotContain(secret, result.Checkpoint);
+        }
+    }
+
+    private static string StripConnection(string call) => call[(call.IndexOf(' ') + 1)..];
+}

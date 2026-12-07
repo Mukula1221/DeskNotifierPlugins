@@ -1,0 +1,241 @@
+using DeskNotifier.Plugins.Mail2000.Imap;
+
+namespace DeskNotifier.Plugins.Mail2000.Tests;
+
+/// <summary>
+/// 記憶體裡的信箱，所有連線共用。資料夾名稱用「/」分層，例如「專案/客戶A」。
+/// Calls 依順序記下每條連線的每次呼叫，寫法是「連線編號 方法 參數」，例如「1 GetPosition INBOX」。
+/// </summary>
+internal sealed class FakeMailbox
+{
+    private readonly object _gate = new();
+    private readonly List<FakeFolder> _folders = [];
+    private readonly List<string> _calls = [];
+    private readonly List<FakeMailServer> _connections = [];
+
+    private sealed class FakeFolder(string fullName, FolderRole role, bool canOpen, uint validity)
+    {
+        public string FullName { get; } = fullName;
+        public FolderRole Role { get; } = role;
+        public bool CanOpen { get; } = canOpen;
+        public uint Validity { get; set; } = validity;
+        public uint UidNext { get; set; } = 1;
+        public bool IsBroken { get; set; }
+        public List<MailSummary> Mails { get; } = [];
+    }
+
+    /// <summary>每次 ListFolders 之前呼叫，可以在這裡放新信。</summary>
+    public Action? BeforeList { get; set; }
+
+    /// <summary>每條新連線建立時呼叫，可以在這裡讓那條連線的某個方法丟例外。</summary>
+    public Action<FakeMailServer>? OnConnect { get; set; }
+
+    /// <summary>true 時每個方法都等到取消為止，模擬不回應的主機。</summary>
+    public bool Hangs { get; set; }
+
+    public IReadOnlyList<string> Calls
+    {
+        get
+        {
+            lock (_gate) return [.. _calls];
+        }
+    }
+
+    public IReadOnlyList<FakeMailServer> Connections
+    {
+        get
+        {
+            lock (_gate) return [.. _connections];
+        }
+    }
+
+    public int SignIns => Calls.Count(c => c.Split(' ')[1] == "SignIn");
+
+    public FakeMailServer Connect()
+    {
+        FakeMailServer server;
+        lock (_gate)
+        {
+            server = new FakeMailServer(this, _connections.Count + 1);
+            _connections.Add(server);
+        }
+
+        OnConnect?.Invoke(server);
+        return server;
+    }
+
+    public FakeMailbox AddFolder(string fullName, FolderRole role = FolderRole.Normal, bool canOpen = true, uint validity = 1)
+    {
+        lock (_gate) _folders.Add(new FakeFolder(fullName, role, canOpen, validity));
+        return this;
+    }
+
+    public void RemoveFolder(string fullName)
+    {
+        lock (_gate) _folders.RemoveAll(f => f.FullName == fullName);
+    }
+
+    /// <summary>資料夾還在清單上，但是打不開：問位置、讀新信丟 FolderUnavailableException，問狀態回傳 null。</summary>
+    public void Break(string fullName, bool isBroken = true)
+    {
+        lock (_gate) Find(fullName)!.IsBroken = isBroken;
+    }
+
+    public void SetValidity(string fullName, uint validity)
+    {
+        lock (_gate) Find(fullName)!.Validity = validity;
+    }
+
+    /// <summary>放一封新信，回傳它的 UID。</summary>
+    public uint Deliver(
+        string folder, DateTimeOffset received, string? subject = "測試環境好了", string? fromName = "王小明",
+        string? fromAddress = "wang@example.com", string? messageId = null, DateTimeOffset? sent = null, bool isSeen = false)
+    {
+        lock (_gate)
+        {
+            var target = Find(folder)!;
+            var uid = target.UidNext++;
+            target.Mails.Add(new MailSummary(
+                uid, messageId ?? $"{uid}.{folder}@example.com", fromName, fromAddress, subject, sent, received, isSeen, false));
+            return uid;
+        }
+    }
+
+    public void SetFlags(string folder, uint uid, bool isSeen = false, bool isDeleted = false)
+    {
+        lock (_gate)
+        {
+            var mails = Find(folder)!.Mails;
+            var index = mails.FindIndex(m => m.Uid == uid);
+            mails[index] = mails[index] with { IsSeen = isSeen, IsDeleted = isDeleted };
+        }
+    }
+
+    public void RemoveMail(string folder, uint uid)
+    {
+        lock (_gate) Find(folder)!.Mails.RemoveAll(m => m.Uid == uid);
+    }
+
+    internal void Record(int connection, string call)
+    {
+        lock (_gate) _calls.Add($"{connection} {call}");
+    }
+
+    internal IReadOnlyList<MailFolder> ListFolders()
+    {
+        BeforeList?.Invoke();
+        lock (_gate)
+        {
+            return
+            [
+                .. _folders.Select(f =>
+                {
+                    var slash = f.FullName.LastIndexOf('/');
+                    return new MailFolder(
+                        f.FullName, slash < 0 ? f.FullName : f.FullName[(slash + 1)..], slash < 0 ? null : f.FullName[..slash], f.Role, f.CanOpen);
+                }),
+            ];
+        }
+    }
+
+    internal FolderPosition GetPosition(string folder)
+    {
+        lock (_gate)
+        {
+            var target = Openable(folder);
+            return new FolderPosition(target.Validity, target.UidNext);
+        }
+    }
+
+    internal IReadOnlyList<MailSummary> FetchNew(string folder, uint fromUid, int limit)
+    {
+        lock (_gate) return [.. Openable(folder).Mails.Where(m => m.Uid >= fromUid).OrderBy(m => m.Uid).TakeLast(limit)];
+    }
+
+    internal FolderStates? GetStates(string folder, IReadOnlyCollection<uint> uids)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { IsBroken: false } target) return null;
+            var states = target.Mails.Where(m => uids.Contains(m.Uid)).ToDictionary(m => m.Uid, m => new MailState(m.IsSeen, m.IsDeleted));
+            return new FolderStates(target.Validity, states);
+        }
+    }
+
+    private FakeFolder? Find(string fullName) => _folders.FirstOrDefault(f => f.FullName == fullName);
+
+    private FakeFolder Openable(string folder) =>
+        Find(folder) is { IsBroken: false } target
+            ? target
+            : throw new FolderUnavailableException(folder, new InvalidOperationException("主機說沒有這個資料夾"));
+}
+
+/// <summary>一條連到 <see cref="FakeMailbox"/> 的連線。Dispose 之後再呼叫會丟 ObjectDisposedException，和 MailKit 一樣。</summary>
+internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailServer
+{
+    private readonly Dictionary<string, Exception> _failures = [];
+
+    public int Number { get; } = number;
+
+    public bool IsDisposed { get; private set; }
+
+    /// <summary>之後每次呼叫 <paramref name="method"/>（例如 "ListFolders"、"SignIn"）都丟 <paramref name="error"/>。</summary>
+    public void Fail(string method, Exception error)
+    {
+        lock (_failures) _failures[method] = error;
+    }
+
+    public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
+    {
+        await EnterAsync("SignIn", host, ct);
+    }
+
+    public async Task<IReadOnlyList<MailFolder>> ListFoldersAsync(CancellationToken ct)
+    {
+        await EnterAsync("ListFolders", null, ct);
+        return mailbox.ListFolders();
+    }
+
+    public async Task<FolderPosition> GetPositionAsync(string folder, CancellationToken ct)
+    {
+        await EnterAsync("GetPosition", folder, ct);
+        return mailbox.GetPosition(folder);
+    }
+
+    public async Task<IReadOnlyList<MailSummary>> FetchNewAsync(string folder, uint fromUid, int limit, CancellationToken ct)
+    {
+        await EnterAsync("FetchNew", $"{folder} {fromUid} {limit}", ct);
+        return mailbox.FetchNew(folder, fromUid, limit);
+    }
+
+    public async Task<FolderStates?> GetStatesAsync(string folder, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        await EnterAsync("GetStates", $"{folder} {string.Join(",", uids)}", ct);
+        return mailbox.GetStates(folder, uids);
+    }
+
+    public Task SignOutAsync(CancellationToken ct)
+    {
+        mailbox.Record(Number, "SignOut");
+        IsDisposed = true;
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        mailbox.Record(Number, "Dispose");
+        IsDisposed = true;
+    }
+
+    private async Task EnterAsync(string method, string? argument, CancellationToken ct)
+    {
+        mailbox.Record(Number, argument is null ? method : $"{method} {argument}");
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        if (mailbox.Hangs) await Task.Delay(Timeout.Infinite, ct);
+        ct.ThrowIfCancellationRequested();
+
+        Exception? error;
+        lock (_failures) _failures.TryGetValue(method, out error);
+        if (error is not null) throw error;
+    }
+}
