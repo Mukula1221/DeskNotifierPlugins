@@ -43,6 +43,19 @@ public sealed class ImapMailServerTests : IDisposable
     }
 
     [Fact]
+    public async Task ServerDroppingTheConnectionDuringSignIn_IsNotReportedAsNotAMailServer()
+    {
+        _server.DropOn = "LOGIN";
+        var client = Create();
+
+        var error = await Record.ExceptionAsync(() => client.SignInAsync("127.0.0.1", "amy", "right", Ct));
+
+        Assert.NotNull(error);
+        var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: true));
+        Assert.Equal("連不到信箱主機，請確認網址，或有沒有連上公司網路", translated.Message);
+    }
+
+    [Fact]
     public async Task DefaultConstructor_RejectsTheTestCertificate()
     {
         // 公開的建構子固定連 993，連不到假主機。certificateCheck 傳 null 走的是同一套系統預設檢查
@@ -252,6 +265,51 @@ public sealed class ImapMailServerTests : IDisposable
 
         Assert.Contains(_server.Commands, c => c.StartsWith("EXAMINE"));
         string[] forbidden = ["SELECT", "STORE", "COPY", "MOVE", "EXPUNGE", "BODY[", "BODY.PEEK["];
+        Assert.All(_server.Commands, command => Assert.DoesNotContain(forbidden, word => command.Contains(word)));
+    }
+
+    [Fact]
+    public async Task Folders_LeaveOutFoldersSharedByOthers()
+    {
+        _server.SharedPrefix = "shared/";
+        _server.AddFolder("INBOX");
+        _server.AddFolder("專案");
+        _server.AddFolder("shared/團隊");
+        var client = await SignedInAsync();
+
+        var folders = await client.ListFoldersAsync(Ct);
+
+        Assert.Equal(["INBOX", "專案"], folders.Select(f => f.FullName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task FolderThatRefusesFetch_IsSkippedLikeOneThatCannotOpen()
+    {
+        _server.AddFolder("專案").Add(new FakeMail(1)).FetchRefused = true;
+        var client = await SignedInAsync();
+
+        var fetch = await Assert.ThrowsAsync<FolderUnavailableException>(() => client.FetchNewAsync("專案", 1, 10, Ct));
+        var states = await client.GetStatesAsync("專案", [1], Ct);
+
+        Assert.Equal("專案", fetch.Folder);
+        Assert.Null(states);
+    }
+
+    [Fact]
+    public async Task GetPosition_OfTheOpenFolder_DoesNotStatusIt()
+    {
+        _server.AddFolder("INBOX").AddRange(1, 3);
+        var client = await SignedInAsync();
+        await client.FetchNewAsync("INBOX", 1, 10, Ct);
+        var before = _server.Commands.Count;
+
+        var position = await client.GetPositionAsync("INBOX", Ct);
+
+        Assert.Equal(new FolderPosition(1, 4), position);
+        var after = _server.Commands.Skip(before).ToList();
+        Assert.DoesNotContain(after, c => c.StartsWith("STATUS"));
+        Assert.Contains(after, c => c.StartsWith("EXAMINE"));
+        string[] forbidden = ["SELECT", "STORE", "COPY", "MOVE", "EXPUNGE", "CLOSE"];
         Assert.All(_server.Commands, command => Assert.DoesNotContain(forbidden, word => command.Contains(word)));
     }
 

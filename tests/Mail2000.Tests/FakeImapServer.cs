@@ -25,6 +25,9 @@ internal sealed class FakeFolder(string name, string[] attributes)
     public uint UidValidity { get; set; } = 1;
     public List<FakeMail> Mails { get; } = [];
 
+    // 打得開，但 UID FETCH 時主機回 NO
+    public bool FetchRefused { get; set; }
+
     // 沒設定時是最大的 UID + 1
     public uint? UidNext { get; set; }
 
@@ -73,6 +76,12 @@ internal sealed class FakeImapServer : IDisposable
     // 個人 namespace 的開頭。有些主機是 "INBOX."，所有使用者資料夾都在它底下
     public string NamespacePrefix { get; set; } = "";
 
+    // 共用 namespace 的開頭，例如 "shared/"。null 代表主機沒有共用 namespace
+    public string? SharedPrefix { get; set; }
+
+    // 收到以這串開頭的指令就直接斷線，不回應
+    public string? DropOn { get; set; }
+
     // 真的主機不保證先列上層資料夾
     public bool ListsInReverse { get; set; }
 
@@ -115,6 +124,11 @@ internal sealed class FakeImapServer : IDisposable
                 IsSilent = true;
             }
 
+            if (DropOn is not null && command.StartsWith(DropOn, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             if (IsSilent)
             {
                 continue;
@@ -143,16 +157,19 @@ internal sealed class FakeImapServer : IDisposable
         {
             "LOGIN" => [command.Contains(Password) ? $"{tag} OK done" : $"{tag} NO refused"],
             "CAPABILITY" => ["* CAPABILITY IMAP4rev1 AUTH=LOGIN LITERAL+ NAMESPACE SPECIAL-USE", $"{tag} OK done"],
-            "NAMESPACE" => [$"* NAMESPACE ((\"{NamespacePrefix}\" \"{Separator}\")) NIL NIL", $"{tag} OK done"],
+            "NAMESPACE" => [$"* NAMESPACE ((\"{NamespacePrefix}\" \"{Separator}\")) NIL {SharedNamespace()}", $"{tag} OK done"],
             "LIST" => [.. List(words), $"{tag} OK done"],
             "STATUS" => Status(tag, words),
             "EXAMINE" or "SELECT" => Select(tag, words),
             "CLOSE" => [$"{tag} OK done"],
-            "UID" when words[1] == "FETCH" => [.. Fetch(words), $"{tag} OK done"],
+            "UID" when words[1] == "FETCH" && _selected is { FetchRefused: true } => [$"{tag} NO fetch refused"],
+            "UID" when words[1] == "FETCH" =>[.. Fetch(words), $"{tag} OK done"],
             "LOGOUT" => ["* BYE closing", $"{tag} OK done"],
             _ => [$"{tag} OK done"],
         };
     }
+
+    private string SharedNamespace() => SharedPrefix is null ? "NIL" : $"((\"{SharedPrefix}\" \"{Separator}\"))";
 
     private IEnumerable<string> List(List<string> words)
     {

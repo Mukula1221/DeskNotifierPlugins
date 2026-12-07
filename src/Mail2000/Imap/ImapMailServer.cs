@@ -40,7 +40,15 @@ internal sealed class ImapMailServer : IMailServer
 
         // MailKit 用 SASL 登入失敗後，會自動改用 LOGIN 再送一次密碼，可能讓帳號被鎖住。清掉 SASL 就只會送一次
         _client.AuthenticationMechanisms.Clear();
-        await _client.AuthenticateAsync(account, password, ct);
+        try
+        {
+            await _client.AuthenticateAsync(account, password, ct);
+        }
+        catch (ImapProtocolException error)
+        {
+            // 連線已經建好，登入時才斷線或回怪東西，不是「這個網址不是收信主機」。改成一般的斷線，MailErrors 才不會講錯原因
+            throw new IOException("登入時連線中斷", error);
+        }
     }
 
     public async Task<IReadOnlyList<MailFolder>> ListFoldersAsync(CancellationToken ct)
@@ -52,6 +60,12 @@ internal sealed class ImapMailServer : IMailServer
             // MailKit 用「LIST "" "<開頭>*"」一次列出所有層，不用再逐層往下找
             foreach (var folder in await _client.GetFoldersAsync(root, cancellationToken: ct))
             {
+                // 個人 namespace 的開頭是空字串時，LIST 也會列出別人共用的資料夾，只通知自己的
+                if (IsSharedByOthers(folder.FullName))
+                {
+                    continue;
+                }
+
                 // 有的主機會重複列同一個資料夾，用完整名稱去重
                 if (!seen.Add(folder.FullName))
                 {
@@ -80,6 +94,15 @@ internal sealed class ImapMailServer : IMailServer
         try
         {
             var target = await _client.GetFolderAsync(folder, ct);
+
+            // 重用的連線上，上一輪 EXAMINE 的資料夾還開著。RFC 3501 不建議對開著的資料夾 STATUS，有的主機會回舊的 UIDNEXT
+            // 改成重新 EXAMINE：EXAMINE 是唯讀的，主機不會刪信，回應裡的 UIDNEXT 也是最新的
+            if (target.IsOpen)
+            {
+                await OpenReadOnlyAsync(folder, ct);
+                return new FolderPosition(target.UidValidity, target.UidNext?.Id ?? 1);
+            }
+
             await target.StatusAsync(StatusItems.UidNext | StatusItems.UidValidity, ct);
             return new FolderPosition(target.UidValidity, target.UidNext?.Id ?? 1);
         }
@@ -105,8 +128,16 @@ internal sealed class ImapMailServer : IMailServer
         // 資料夾裡的新信比 limit 多的話，只抓最後面那幾封，不然第一次連線會把整個資料夾的信都抓下來
         var uidNext = target.UidNext?.Id ?? fromUid;
         var start = (uint)Math.Max(Math.Max(fromUid, 1L), (long)uidNext - limit);
-        var summaries = await target.FetchAsync(
-            new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), SummaryItems, ct);
+        IList<IMessageSummary> summaries;
+        try
+        {
+            summaries = await target.FetchAsync(
+                new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), SummaryItems, ct);
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            throw new FolderUnavailableException(folder, error);
+        }
 
         // 沒有新信時，IMAP 的「UID N:*」仍然會回傳最後一封舊信，要丟掉
         return
@@ -136,7 +167,16 @@ internal sealed class ImapMailServer : IMailServer
         if (uids.Count > 0)
         {
             var ids = uids.Distinct().Order().Select(uid => new UniqueId(uid)).ToList();
-            var summaries = await target.FetchAsync(ids, MessageSummaryItems.UniqueId | MessageSummaryItems.Flags, ct);
+            IList<IMessageSummary> summaries;
+            try
+            {
+                summaries = await target.FetchAsync(ids, MessageSummaryItems.UniqueId | MessageSummaryItems.Flags, ct);
+            }
+            catch (Exception error) when (IsFolderProblem(error))
+            {
+                return null;
+            }
+
             foreach (var summary in summaries)
             {
                 states[summary.UniqueId.Id] = ToState(summary);
@@ -186,6 +226,10 @@ internal sealed class ImapMailServer : IMailServer
 
     // 主機說「沒有這個資料夾」或「不給打開」。連線斷掉、逾時這類不算，要往上丟
     private static bool IsFolderProblem(Exception error) => error is FolderNotFoundException or ImapCommandException;
+
+    private bool IsSharedByOthers(string fullName) =>
+        _client.SharedNamespaces.Concat(_client.OtherNamespaces)
+            .Any(ns => ns.Path.Length > 0 && fullName.StartsWith(ns.Path, StringComparison.Ordinal));
 
     // 從完整名稱推上層，不看主機列出來的順序
     private static string? ParentOf(IMailFolder folder)
