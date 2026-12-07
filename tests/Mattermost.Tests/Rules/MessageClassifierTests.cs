@@ -9,7 +9,7 @@ public class MessageClassifierTests
 
     private static Post PostOf(string message = "hello", string userId = "u2", string rootId = "", string type = "", bool fromWebhook = false,
         bool force = false, string addedUserId = "", IReadOnlyList<PostAttachment>? attachments = null) =>
-        new("p1", "c1", rootId, userId, message, type, 100, false, fromWebhook, force, addedUserId, attachments ?? []);
+        new("p1", "c1", rootId, userId, message, type, 100, false, fromWebhook, force, addedUserId, attachments ?? [], []);
 
     private static MessageFacts Facts(Post? post = null, string channelType = "O", bool muted = false, bool following = false, bool threadsOn = true,
         bool quiet = false, string ignoreChannelMentions = "", bool tooLarge = false, NotifyLevel level = NotifyLevel.All) =>
@@ -57,7 +57,7 @@ public class MessageClassifierTests
 
     [Fact] public void MentionInAttachmentFieldValue_IsMention()
     {
-        var card = new PostAttachment("fb", "", "", ["@ming"]);
+        var card = new PostAttachment("fb", "", "", [new("", "@ming")]);
         Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("", attachments: [card]))));
     }
 

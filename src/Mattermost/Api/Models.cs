@@ -19,12 +19,26 @@ internal sealed record ChannelMember(string ChannelId, long LastViewedAt, bool I
 /// <param name="ForceNotification">props.force_notification 為 true：網頁版不看靜音照跳。</param>
 /// <param name="AddedUserId">props.addedUserId：system_add_to_channel 訊息裡被加進頻道的人，沒有時是空字串。</param>
 /// <param name="Attachments">props.attachments：整合程式帶的附件卡片，沒有時是空清單。</param>
+/// <param name="Files">metadata.files：訊息帶的檔案。舊的主機或沒有檔案時是空清單，有沒有檔案要看 <paramref name="HasFiles"/>。</param>
 internal sealed record Post(
     string Id, string ChannelId, string RootId, string UserId, string Message, string Type, long CreateAt, bool HasFiles,
-    bool FromWebhook, bool ForceNotification, string AddedUserId, IReadOnlyList<PostAttachment> Attachments);
+    bool FromWebhook, bool ForceNotification, string AddedUserId, IReadOnlyList<PostAttachment> Attachments, IReadOnlyList<PostFile> Files);
 
-/// <param name="FieldValues">附件 fields 裡型別是字串的 value，不含 title。</param>
-internal sealed record PostAttachment(string Fallback, string Pretext, string Text, IReadOnlyList<string> FieldValues);
+/// <param name="Size">bytes，主機沒給時是 null。</param>
+internal sealed record PostFile(string Name, long? Size);
+
+/// <param name="Fields">附件的 fields。value 不是字串的欄位不在裡面。</param>
+internal sealed record PostAttachment(string Fallback, string Pretext, string Text, IReadOnlyList<AttachmentField> Fields)
+{
+    /// <summary>卡片的標題，沒有時是空字串。</summary>
+    public string Title { get; init; } = "";
+
+    /// <summary>欄位的值，伺服器比對「提到你」時看這些，不看欄位名稱。</summary>
+    public IEnumerable<string> FieldValues => Fields.Select(f => f.Value).Where(v => v.Length > 0);
+}
+
+/// <param name="Title">欄位名稱，沒有時是空字串。</param>
+internal sealed record AttachmentField(string Title, string Value);
 
 internal sealed record ThreadState(string RootId, bool IsFollowing, long LastViewedAt);
 

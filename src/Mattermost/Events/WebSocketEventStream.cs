@@ -2,11 +2,15 @@ using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mattermost.Events;
 
 internal sealed class WebSocketEventStream : IEventStream
 {
+    /// <summary>一則事件最大幾個 bytes。一則訊息最長 16383 字，4 MB 放得下訊息加上卡片。</summary>
+    public const int MaxMessageSize = 4 * 1024 * 1024;
+
     public async IAsyncEnumerable<ServerEvent> ListenAsync(Uri server, string token, [EnumeratorCancellation] CancellationToken ct)
     {
         if (server.Scheme != Uri.UriSchemeHttps)
@@ -60,6 +64,8 @@ internal sealed class WebSocketEventStream : IEventStream
                 throw new WebSocketException("主機關閉了連線");
             }
 
+            // 太大的不讀完，斷線重連。重連後補漏會用 REST 拿到那則訊息，不會漏掉通知
+            if (message.Length + frame.Count > MaxMessageSize) throw new PluginUnreachableException("即時連線收到太大的資料");
             message.Write(buffer, 0, frame.Count);
             if (frame.EndOfMessage)
             {

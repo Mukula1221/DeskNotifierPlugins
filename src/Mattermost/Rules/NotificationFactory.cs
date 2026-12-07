@@ -11,6 +11,9 @@ internal static class NotificationFactory
     // 讓使用者有時間在網頁打開頻道，打開就不跳
     public static readonly TimeSpan Hold = TimeSpan.FromSeconds(3);
 
+    // 整合程式一則訊息可以帶很多張卡片，太多張閱讀畫面也看不完
+    private const int MaxCards = 20;
+
     private static readonly NotificationKind DirectKind = new("則", "私訊");
     private static readonly NotificationKind MentionKind = new("則", "提到你");
     private static readonly NotificationKind ThreadReplyKind = new("則", "討論串回覆");
@@ -31,6 +34,30 @@ internal static class NotificationFactory
         return new NotificationItem(post.Id, title, BodyOf(post), DateTimeOffset.FromUnixTimeMilliseconds(post.CreateAt), openUri, kind, isCatchUp)
         {
             HoldFor = isCatchUp ? TimeSpan.Zero : Hold,
+            Content = ContentOf(post),
+        };
+    }
+
+    /// <summary>閱讀畫面看的整篇：訊息、卡片和檔案名稱。都沒有的話是 null，閱讀畫面顯示預覽那一行。</summary>
+    internal static MessageContent? ContentOf(Post post)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(post.Message)) parts.Add(post.Message);
+        foreach (var card in post.Attachments.Take(MaxCards))
+        {
+            var lines = new List<string>();
+            if (!string.IsNullOrWhiteSpace(card.Pretext)) lines.Add(card.Pretext);
+            if (!string.IsNullOrWhiteSpace(card.Title)) lines.Add($"**{card.Title.Trim()}**");
+            if (!string.IsNullOrWhiteSpace(card.Text)) lines.Add(card.Text);
+            var fields = card.Fields.Select(f => string.IsNullOrWhiteSpace(f.Title) ? f.Value : $"**{f.Title.Trim()}**：{f.Value}").ToList();
+            if (fields.Count > 0) lines.Add(string.Join('\n', fields));
+            if (lines.Count > 0) parts.Add(string.Join("\n\n", lines));
+        }
+
+        if (parts.Count == 0 && post.Files.Count == 0) return null;
+        return new MessageContent(string.Join("\n\n", parts), ContentFormat.Markdown)
+        {
+            Attachments = [.. post.Files.Select(f => new ContentAttachment(f.Name, f.Size))],
         };
     }
 

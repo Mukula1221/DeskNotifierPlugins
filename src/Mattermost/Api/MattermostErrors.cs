@@ -11,6 +11,7 @@ internal static class MattermostErrors
     {
         TlsException or HttpRequestException { InnerException: TlsException } => "主機的憑證有問題",
         HttpRequestException { StatusCode: { } status } when (int)status >= 500 => ServerDown((int)status),
+        HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded } => "Mattermost 回傳的資料太大",
         SocketException or IOException or TimeoutException or HttpRequestException or WebSocketException
             or TaskCanceledException { InnerException: TimeoutException }
             => "連不到主機，請確認有沒有連上公司網路或 VPN",

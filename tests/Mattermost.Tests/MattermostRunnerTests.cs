@@ -31,7 +31,7 @@ public class MattermostRunnerTests
         new(id, type is "D" or "G" ? "" : "t1", type, id, type is "D" or "G" ? "" : "測試環境", lastPostAt);
 
     private static Post PostOf(string id, string channelId, long at, string message = "hello", string userId = "u2", string rootId = "") =>
-        new(id, channelId, rootId, userId, message, "", at, false, false, false, "", []);
+        new(id, channelId, rootId, userId, message, "", at, false, false, false, "", [], []);
 
     private static Posted Live(Post post, string channelType = "O", string[]? mentions = null, string[]? followers = null, string sender = "@hua") =>
         new(post, channelType, channelType is "D" or "G" ? "" : "t1", channelType == "D" ? sender : "測試環境", mentions ?? [], followers ?? [], sender);

@@ -316,7 +316,7 @@ public class MattermostApiTests
 
         var post = Assert.Single(await api.GetPostsSinceAsync("c1", 0, CancellationToken.None));
 
-        Assert.Equal(new Post("a", "c1", "r", "u2", "hi", "", 5, true, false, false, "", []), post with { Attachments = [] });
+        Assert.Equal(new Post("a", "c1", "r", "u2", "hi", "", 5, true, false, false, "", [], []), post with { Attachments = [], Files = [] });
         Assert.Empty(post.Attachments);
     }
 
@@ -341,11 +341,50 @@ public class MattermostApiTests
         Assert.True(a.ForceNotification);
         Assert.Equal("u9", a.AddedUserId);
         var attachment = Assert.Single(a.Attachments);
-        Assert.Equal(("fb", "pre", "txt"), (attachment.Fallback, attachment.Pretext, attachment.Text));
+        Assert.Equal(("fb", "pre", "txt", ""), (attachment.Fallback, attachment.Pretext, attachment.Text, attachment.Title));
         Assert.Equal(["v1", "v2"], attachment.FieldValues);
+        Assert.Equal([new AttachmentField("t", "v1"), new AttachmentField("s", "v2")], attachment.Fields);
         var b = posts.Single(p => p.Id == "b");
         Assert.False(b.FromWebhook);
         Assert.True(b.ForceNotification);
+    }
+
+    [Fact]
+    public async Task PostsSince_ParsesFileNamesAndCardTitles()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/channels/c1/posts", """
+            {"order":["a","b"],"posts":{
+              "a":{"id":"a","channel_id":"c1","user_id":"u1","message":"","type":"","create_at":5,"file_ids":["f1","f2"],
+                   "metadata":{"files":[{"id":"f1","name":"報表.xlsx","size":2048},{"id":"f2","name":"照片.png"},"壞掉"]},
+                   "props":{"attachments":[{"title":"部署完成","fields":[{"title":"環境","value":"測試"}]}]}},
+              "b":{"id":"b","channel_id":"c1","user_id":"u1","message":"x","type":"","create_at":6,"file_ids":["f3"]}}}
+            """);
+        using var api = await SignedInAsync(handler);
+
+        var posts = await api.GetPostsSinceAsync("c1", 0, CancellationToken.None);
+
+        var a = posts.Single(p => p.Id == "a");
+        Assert.Equal([new PostFile("報表.xlsx", 2048), new PostFile("照片.png", null)], a.Files);
+        Assert.Equal("部署完成", Assert.Single(a.Attachments).Title);
+
+        // 舊的主機沒有 metadata，還是知道有檔案
+        var b = posts.Single(p => p.Id == "b");
+        Assert.True(b.HasFiles);
+        Assert.Empty(b.Files);
+    }
+
+    [Fact]
+    public async Task TooLargeResponse_IsUnreachable_InChinese()
+    {
+        var handler = Mattermost();
+        var huge = new string('a', MattermostApiFactory.MaxResponseSize + 1);
+        handler.On("GET", "/api/v4/channels/c1/posts", $$"""{"order":[],"posts":{},"pad":"{{huge}}"}""");
+        using var api = await SignedInAsync(handler);
+
+        var ex = await Assert.ThrowsAsync<PluginUnreachableException>(() => api.GetPostsSinceAsync("c1", 0, CancellationToken.None));
+
+        Assert.Equal("Mattermost 回傳的資料太大", ex.Message);
     }
 
     [Fact]

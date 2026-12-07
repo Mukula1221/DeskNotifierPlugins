@@ -9,8 +9,9 @@ public class NotificationFactoryTests
     private static readonly Channel Room = new("c1", "t1", "O", "test-env", "測試環境", 0);
     private static readonly Uri Link = new("https://chat.example.com/team-a/pl/p1");
 
-    private static Post PostOf(string message = "你好", bool hasFiles = false, string type = "", IReadOnlyList<PostAttachment>? attachments = null) =>
-        new("p1", "c1", "", "u2", message, type, 1_765_100_000_000, hasFiles, false, false, "", attachments ?? []);
+    private static Post PostOf(
+        string message = "你好", bool hasFiles = false, string type = "", IReadOnlyList<PostAttachment>? attachments = null, IReadOnlyList<PostFile>? files = null) =>
+        new("p1", "c1", "", "u2", message, type, 1_765_100_000_000, hasFiles, false, false, "", attachments ?? [], files ?? []);
 
     private static NotificationItem Create(Post post, MessageCategory category = MessageCategory.Mention, bool isCatchUp = false) =>
         NotificationFactory.Create(post, Room, category, "小明", Link, isCatchUp);
@@ -56,7 +57,7 @@ public class NotificationFactoryTests
 
     [Fact] public void AttachmentOnly_OnlyLooksAtFirstAttachment()
     {
-        var empty = new PostAttachment("", "", "", ["欄位值"]);
+        var empty = new PostAttachment("", "", "", [new("", "欄位值")]);
         var second = new PostAttachment("第二張", "", "", []);
 
         Assert.Equal("傳了一則訊息", Create(PostOf("", attachments: [empty, second])).Body);
@@ -106,4 +107,65 @@ public class NotificationFactoryTests
 
     [Fact] public void OpenUri_KeepsServerSubPathAndDropsQuery() =>
         Assert.Equal(new Uri("https://chat.example.com/mm/team-a/pl/p1"), NotificationFactory.OpenUri(new Uri("https://chat.example.com/mm?x=1"), "team-a", "p1"));
+
+    [Fact] public void Content_IsTheMessage_AsMarkdown()
+    {
+        var content = Assert.IsType<MessageContent>(Create(PostOf("**請看** 測試環境\n第二行")).Content);
+
+        Assert.Equal("**請看** 測試環境\n第二行", content.Text);
+        Assert.Equal(ContentFormat.Markdown, content.Format);
+        Assert.Empty(content.Attachments);
+        Assert.False(content.IsTruncated);
+    }
+
+    [Fact] public void Content_OnlyFiles_ListsTheirNamesAndSizes()
+    {
+        var item = Create(PostOf("", hasFiles: true, files: [new("報表.xlsx", 2048), new("照片.png", null)]));
+
+        var content = Assert.IsType<MessageContent>(item.Content);
+        Assert.Equal("", content.Text);
+        Assert.Equal([new ContentAttachment("報表.xlsx", 2048), new ContentAttachment("照片.png", null)], content.Attachments);
+        Assert.Equal("傳了檔案", item.Body);
+    }
+
+    [Fact] public void Content_OnlyCards_HasPretextTitleTextAndFields()
+    {
+        var card = new PostAttachment("fb", "部署通知", "版本 1.2 已經上線", [new("環境", "測試"), new("", "沒有名稱的值")]) { Title = "部署完成" };
+
+        var content = Assert.IsType<MessageContent>(Create(PostOf("", attachments: [card])).Content);
+
+        Assert.Equal("部署通知\n\n**部署完成**\n\n版本 1.2 已經上線\n\n**環境**：測試\n沒有名稱的值", content.Text);
+    }
+
+    [Fact] public void Content_MessageAndCards_CardsComeAfterABlankLine()
+    {
+        var first = new PostAttachment("", "", "第一張", []);
+        var empty = new PostAttachment("只有替代文字", "", "", []);
+        var second = new PostAttachment("", "", "第二張", []) { Title = "標題" };
+
+        var content = Assert.IsType<MessageContent>(Create(PostOf("訊息", attachments: [first, empty, second])).Content);
+
+        Assert.Equal("訊息\n\n第一張\n\n**標題**\n\n第二張", content.Text);
+    }
+
+    [Fact] public void Content_AtMost20Cards()
+    {
+        var cards = Enumerable.Range(1, 25).Select(i => new PostAttachment("", "", $"卡片 {i}", [])).ToList();
+
+        var content = Assert.IsType<MessageContent>(Create(PostOf("", attachments: cards)).Content);
+
+        Assert.EndsWith("卡片 20", content.Text);
+        Assert.DoesNotContain("卡片 21", content.Text);
+    }
+
+    // 沒有文字也沒有檔名，閱讀畫面顯示預覽那一行就好
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Content_NothingToShow_IsNull(bool hasFiles)
+    {
+        var item = Create(PostOf("  ", hasFiles: hasFiles, attachments: [new PostAttachment("只有替代文字", "", "", [])]));
+
+        Assert.Null(item.Content);
+    }
 }

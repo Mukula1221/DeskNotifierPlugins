@@ -8,6 +8,9 @@ namespace DeskNotifier.Plugins.Mattermost.Api;
 
 internal static class MattermostApiFactory
 {
+    /// <summary>REST 回應最大幾個 bytes。</summary>
+    public const int MaxResponseSize = 16 * 1024 * 1024;
+
     /// <summary>
     /// 使用者常貼瀏覽器的網址，後面帶團隊名稱，所以從最長的路徑往回試，找到回應 ping 的那一層。
     /// <paramref name="handler"/> 要自己設 <c>AllowAutoRedirect = false</c>，不然密碼會被送到使用者沒填過的網址。
@@ -20,7 +23,8 @@ internal static class MattermostApiFactory
             throw new PluginUnreachableException("只接受 https 網址");
         }
 
-        var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        // 補漏一頁最多 200 則，每則最多約 50 KB，最壞約 10 MB
+        var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = MaxResponseSize };
         http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("zh-TW");
         try
         {
@@ -377,7 +381,22 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         var props = post.ValueKind == JsonValueKind.Object && post.TryGetProperty("props", out var p) ? p : default;
         return new Post(Str(post, "id"), Str(post, "channel_id"), Str(post, "root_id"), Str(post, "user_id"), Str(post, "message"), Str(post, "type"), Long(post, "create_at"),
             post.TryGetProperty("file_ids", out var files) && files.ValueKind == JsonValueKind.Array && files.GetArrayLength() > 0,
-            IsTrue(props, "from_webhook"), IsTrue(props, "force_notification"), Str(props, "addedUserId"), ParseAttachments(props));
+            IsTrue(props, "from_webhook"), IsTrue(props, "force_notification"), Str(props, "addedUserId"), ParseAttachments(props), ParseFiles(post));
+    }
+
+    private static List<PostFile> ParseFiles(JsonElement post)
+    {
+        var result = new List<PostFile>();
+        if (post.ValueKind != JsonValueKind.Object || !post.TryGetProperty("metadata", out var metadata) || metadata.ValueKind != JsonValueKind.Object
+            || !metadata.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) return result;
+
+        foreach (var file in files.EnumerateArray())
+        {
+            if (file.ValueKind != JsonValueKind.Object) continue;
+            var hasSize = file.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out _);
+            result.Add(new PostFile(Str(file, "name"), hasSize ? size.GetInt64() : null));
+        }
+        return result;
     }
 
     // props 是 map[string]any，值的型別不固定：from_webhook 伺服器寫成字串 "true"，force_notification 由整合程式或外掛設，可能是 JSON true。兩種都收
@@ -393,13 +412,13 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         foreach (var attachment in list.EnumerateArray())
         {
             if (attachment.ValueKind != JsonValueKind.Object) continue;
-            var values = new List<string>();
+            var values = new List<AttachmentField>();
             if (attachment.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.Array)
             {
                 // 值不是字串（數字、物件）的欄位，伺服器不比對，這裡跳過
-                values.AddRange(fields.EnumerateArray().Select(f => Str(f, "value")).Where(v => v.Length > 0));
+                values.AddRange(fields.EnumerateArray().Select(f => new AttachmentField(Str(f, "title"), Str(f, "value"))).Where(f => f.Value.Length > 0));
             }
-            result.Add(new PostAttachment(Str(attachment, "fallback"), Str(attachment, "pretext"), Str(attachment, "text"), values));
+            result.Add(new PostAttachment(Str(attachment, "fallback"), Str(attachment, "pretext"), Str(attachment, "text"), values) { Title = Str(attachment, "title") });
         }
         return result;
     }
