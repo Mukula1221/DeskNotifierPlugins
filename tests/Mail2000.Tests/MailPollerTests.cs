@@ -166,7 +166,7 @@ public class MailPollerTests
     }
 
     [Fact]
-    public async Task MailMovedAfterBeingNotified_IsRetractedAndNotNotifiedAgain()
+    public async Task MailMovedAfterBeingNotified_IsDeletedAndNotNotifiedAgain()
     {
         _mailbox.AddFolder("專案");
         var checkpoint = await PollAndWaitAsync(null);
@@ -182,7 +182,8 @@ public class MailPollerTests
         var third = await PollAsync(second.Checkpoint);
 
         Assert.Empty(third.Items);
-        Assert.Equal([$"1:{uid}:INBOX"], third.ReadElsewhere);
+        Assert.Equal([$"1:{uid}:INBOX"], third.DeletedElsewhere);
+        Assert.Empty(third.ReadElsewhere);
         Assert.Empty(Parsed(third).Unread);
         Assert.Contains("專案：跳過 1 封搬來的舊信", _log);
     }
@@ -204,7 +205,7 @@ public class MailPollerTests
     }
 
     [Fact]
-    public async Task ReadDeletedOrGone_AreReadElsewhere()
+    public async Task ReadOnesAreRead_DeletedOrGoneOnesAreDeleted()
     {
         _mailbox.AddFolder("改名前").AddFolder("壞掉").AddFolder("重建");
         var checkpoint = await PollAndWaitAsync(null);
@@ -229,10 +230,30 @@ public class MailPollerTests
 
         // 「壞掉」還在清單上，只是這一輪打不開，裡面的通知要留著
         Assert.Equivalent(
-            new[] { $"1:{seen}:INBOX", $"1:{deleted}:INBOX", $"1:{gone}:INBOX", "1:1:改名前", "1:1:重建" },
+            new[] { $"1:{seen}:INBOX", "1:1:改名前" },
             third.ReadElsewhere);
+        Assert.Equivalent(
+            new[] { $"1:{deleted}:INBOX", $"1:{gone}:INBOX", "1:1:重建" },
+            third.DeletedElsewhere);
         Assert.Equal([new TrackedMail("INBOX", 1, stillUnread), new TrackedMail("壞掉", 1, 1)], Parsed(third).Unread);
         Assert.Empty(third.Items);
+    }
+
+    [Fact]
+    public async Task SeenAndDeleted_IsDeleted()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        var second = await PollAsync(checkpoint);
+        Assert.Single(second.Items);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        _mailbox.SetFlags("INBOX", uid, isSeen: true, isDeleted: true);
+        var third = await PollAsync(second.Checkpoint);
+
+        Assert.Equal([$"1:{uid}:INBOX"], third.DeletedElsewhere);
+        Assert.Empty(third.ReadElsewhere);
+        Assert.Empty(Parsed(third).Unread);
     }
 
     [Fact]
@@ -266,6 +287,7 @@ public class MailPollerTests
         var fifth = await PollAsync(fourth.Checkpoint);
 
         Assert.Equal([$"1:{read}:專案"], fifth.ReadElsewhere);
+        Assert.Empty(fifth.DeletedElsewhere);
         Assert.Equal([new TrackedMail("專案", 1, unread)], Parsed(fifth).Unread);
         Assert.Empty(fifth.Items);
     }
@@ -283,6 +305,7 @@ public class MailPollerTests
         var third = await PollAsync(second.Checkpoint, "電子報");
 
         Assert.Equal(["1:1:電子報"], third.ReadElsewhere);
+        Assert.Empty(third.DeletedElsewhere);
         var next = Parsed(third);
         Assert.Empty(next.Unread);
         Assert.DoesNotContain("電子報", next.Folders.Keys);

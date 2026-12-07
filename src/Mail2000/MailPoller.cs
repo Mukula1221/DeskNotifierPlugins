@@ -121,7 +121,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             positions[folder.FullName] = new FolderPosition(position.UidValidity, Math.Max(next, fetchedNext));
         }
 
-        var (kept, readElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
+        var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
         var sorted = found.OrderBy(f => f.ReceivedAt).ToList();
 
         var result = new Checkpoint(
@@ -129,7 +129,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             positions,
             [.. kept, .. sorted.Select(f => f.Tracked)],
             [.. previous.RecentMessageIdHashes, .. sorted.Select(f => f.Hash).OfType<string>()]);
-        return new PollResult(result.Serialize(), [.. sorted.Select(f => f.Item)]) { ReadElsewhere = readElsewhere };
+        return new PollResult(result.Serialize(), [.. sorted.Select(f => f.Item)]) { ReadElsewhere = readElsewhere, DeletedElsewhere = deletedElsewhere };
     }
 
     // 自建資料夾打不開回傳 null，收件夾打不開就整輪失敗
@@ -152,7 +152,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         if (folder.Role == FolderRole.Inbox) throw new PluginUnreachableException("登入成功，但是收件夾打不開", error);
     }
 
-    private async Task<(List<TrackedMail> Kept, List<string> ReadElsewhere)> CheckTrackedAsync(
+    private async Task<(List<TrackedMail> Kept, List<string> ReadElsewhere, List<string> DeletedElsewhere)> CheckTrackedAsync(
         IReadOnlyList<TrackedMail> tracked, IReadOnlyList<MailFolder> watched, IReadOnlySet<string> unavailable, CancellationToken ct)
     {
         var watchedNames = watched.Select(f => f.FullName).ToHashSet();
@@ -160,7 +160,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var states = new Dictionary<string, FolderStates>();
         foreach (var group in tracked.GroupBy(t => t.Folder))
         {
-            // 不在這次要查的清單（被刪、被改名、使用者剛勾成不用跳通知）就不問主機，下面直接收掉
+            // 不在這次要查的清單（被刪、被改名、使用者剛勾成不用跳通知）就不問主機，下面當成讀過
             if (!watchedNames.Contains(group.Key) || unopened.Contains(group.Key)) continue;
 
             var folderStates = await server.GetStatesAsync(group.Key, [.. group.Select(t => t.Uid).Distinct()], ct);
@@ -171,18 +171,32 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         // 照原本的順序走，checkpoint 超過上限時留下的才會是最新的
         var kept = new List<TrackedMail>();
         var readElsewhere = new List<string>();
+        var deletedElsewhere = new List<string>();
         foreach (var mail in tracked)
         {
-            // 資料夾還在清單上、只是這一輪打不開：信可能還沒讀，先留著，打得開的那一輪再確認
-            var isStillUnread = unopened.Contains(mail.Folder)
-                || (states.TryGetValue(mail.Folder, out var folder)
-                    && folder.UidValidity == mail.UidValidity
-                    && folder.States.TryGetValue(mail.Uid, out var state)
-                    && !state.IsSeen && !state.IsDeleted);
-            if (isStillUnread) kept.Add(mail);
-            else readElsewhere.Add(mail.Id);
+            if (!watchedNames.Contains(mail.Folder))
+            {
+                readElsewhere.Add(mail.Id);
+                continue;
+            }
+
+            // 資料夾還在清單上、只是這一輪打不開：信可能還沒處理，先留著，打得開的那一輪再確認
+            if (unopened.Contains(mail.Folder))
+            {
+                kept.Add(mail);
+                continue;
+            }
+
+            // 信被搬走或主機上不存在，Desk Notifier 裡的通知就永久刪除
+            if (!states.TryGetValue(mail.Folder, out var folder)
+                || folder.UidValidity != mail.UidValidity
+                || !folder.States.TryGetValue(mail.Uid, out var state)
+                || state.IsDeleted)
+                deletedElsewhere.Add(mail.Id);
+            else if (state.IsSeen) readElsewhere.Add(mail.Id);
+            else kept.Add(mail);
         }
 
-        return (kept, readElsewhere);
+        return (kept, readElsewhere, deletedElsewhere);
     }
 }
