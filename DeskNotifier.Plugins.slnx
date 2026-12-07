@@ -9,8 +9,10 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Mattermost/Mattermost.csproj" />
+    <Project Path="src/Mail2000/Mail2000.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Mattermost.Tests/Mattermost.Tests.csproj" />
+    <Project Path="tests/Mail2000.Tests/Mail2000.Tests.csproj" />
   </Folder>
 </Solution>
