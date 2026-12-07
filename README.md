@@ -39,6 +39,8 @@ Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Ma
 
 Mattermost 插件要用真的 Mattermost 驗收，步驟寫在 `desk-notifier` repo 的 `docs/stage3-mattermost-acceptance.md`。
 
+Mail2000 插件要用真的 Mail2000 信箱驗收，步驟寫在 `desk-notifier` repo 的 `docs/stage3-mail2000-acceptance.md`。
+
 ## 套件
 
 Mattermost 插件沒有用任何套件。Mail2000 插件用 MailKit 連 IMAP（讀信箱的標準通訊協定），MailKit 會一起打進插件檔。
