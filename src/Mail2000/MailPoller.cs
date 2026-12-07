@@ -48,7 +48,8 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             if (position is null)
             {
                 unavailable.Add(folder.FullName);
-                // 下一輪從上次的位置接著讀，打不開的這段時間到的信才不會漏
+                // 下一輪從上次的位置接著讀，1 小時內到的信不會漏
+                // 超過 1 小時才又打得開的話，那些信會被當成搬來的舊信跳過
                 if (last is not null) positions[folder.FullName] = last;
                 continue;
             }

@@ -65,14 +65,16 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
                 catch (Exception e) when (!poller.HasListedFolders && !ct.IsCancellationRequested
                                           && MailErrors.Translate(e, duringConnect: false) is PluginUnreachableException)
                 {
-                    // 主機切斷閒置的連線時同一輪重連一次，圖示才不會閃一下「連不上」。只重連這一次，重連後再失敗就往外丟
+                    // 主機切斷閒置的連線時同一輪重連一次，圖示才不會閃一下「連不上」
+                    // 只重連這一次，重連後再失敗就往外丟
                     request.Log("沿用的連線斷了，重新連線");
                 }
             }
 
             var server = _connect();
 
-            // 先放進 Session 再登入，連到一半失敗或停止時才會被關掉。換掉沿用的連線時，舊的會馬上 Dispose
+            // 先放進 Session 再登入，連到一半失敗或停止時才會被關掉
+            // 換掉沿用的連線時，舊的會馬上 Dispose
             request.Session = server;
             request.Log("登入信箱");
             duringConnect = true;
