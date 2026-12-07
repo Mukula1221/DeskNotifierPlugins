@@ -16,13 +16,14 @@ public class MattermostRunnerTests
     private static readonly long T = Now.ToUnixTimeMilliseconds();
     private static readonly long Day = (long)TimeSpan.FromDays(1).TotalMilliseconds;
 
-    private static FieldValues Values(string quietChannels = "[]", bool threads = true, string? oldChannels = null)
+    private static FieldValues Values(string quietChannels = "[]", bool threads = true, string? oldChannels = null, string? notify = null)
     {
         var stored = new Dictionary<string, string>
         {
             ["server"] = "https://chat.example.com", ["account"] = "ming", ["threads"] = threads ? "true" : "false", ["quietChannels"] = quietChannels,
         };
         if (oldChannels is not null) stored["channels"] = oldChannels;
+        if (notify is not null) stored["notify"] = notify;
         return new FieldValues(stored, key => key == "password" ? FakeMattermostApi.Password : null);
     }
 
@@ -339,6 +340,19 @@ public class MattermostRunnerTests
         await run.Context.WaitForAsync(c => c.Contains($"SaveCheckpoint {CheckpointAt(T + 1000)}"));
 
         Assert.Empty(run.Context.Items);
+    }
+
+    [Fact]
+    public async Task Live_NotifyMentionsOnly_ChannelMessageIsSkipped()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync(values: Values(notify: "mention"));
+
+        run.Events.Push(Live(PostOf("p1", "c1", T + 1000, "大家早")));
+        run.Events.Push(Live(PostOf("p2", "c1", T + 2000, "@ming 請看一下"), mentions: ["me"]));
+        await run.Context.WaitForAsync(c => c.Contains("Publish p2"));
+
+        Assert.Equal(["p2"], run.Context.Items.Select(i => i.Id));
     }
 
     [Fact]

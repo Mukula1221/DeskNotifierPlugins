@@ -12,7 +12,7 @@ public class MattermostPluginTests
     [Fact] public void Description_PassesContractChecks() => PluginContractChecks.CheckDescription(new MattermostPlugin());
 
     [Fact] public void Fields_AreTheAgreedKeysInOrder() =>
-        Assert.Equal(["server", "account", "password", "threads", "quietChannels"], new MattermostPlugin().Fields.Select(f => f.Key));
+        Assert.Equal(["server", "account", "password", "notify", "threads", "quietChannels"], new MattermostPlugin().Fields.Select(f => f.Key));
 
     [Fact] public void Account_IsIdentityAndWarnsAboutOnlineStatus()
     {
@@ -24,9 +24,24 @@ public class MattermostPluginTests
     [Fact] public void Info_NeedsHost020()
     {
         var info = new MattermostPlugin().Info;
-        Assert.Equal(new Version(0, 2, 0), info.Version);
+        Assert.Equal(new Version(0, 3, 0), info.Version);
         Assert.Equal(new Version(0, 2, 0), info.MinimumHostVersion);
     }
+
+    [Fact] public void Notify_IsAChoiceLikeTheWebApp()
+    {
+        var field = new MattermostPlugin().Fields.Single(f => f.Key == "notify");
+        Assert.Equal("通知內容", field.Label);
+        Assert.Equal(FieldKind.Choice, field.Kind);
+        Assert.Equal("all", field.Default);
+        Assert.False(field.IsRequired);
+        Assert.Equal(
+            [new FieldChoice("all", "所有的新訊息"), new FieldChoice("mention", "提及、私人訊息與群組訊息"), new FieldChoice("none", "無")],
+            field.Choices);
+    }
+
+    [Fact] public void QuietChannels_OnlyShownWhenNotifyingAllMessages() =>
+        Assert.Equal(new FieldCondition("notify", "all"), new MattermostPlugin().Fields.Single(f => f.Key == "quietChannels").VisibleWhen);
 
     [Fact] public void Threads_IsOnByDefault() => Assert.Equal("true", new MattermostPlugin().Fields.Single(f => f.Key == "threads").Default);
 

@@ -4,23 +4,46 @@ namespace DeskNotifier.Plugins.Mattermost.Rules;
 
 internal enum MessageCategory { Direct, Group, Mention, ThreadReply, WatchedChannel }
 
+/// <summary>設定欄位「通知內容」，名稱和選項照 Mattermost 網頁版的桌面通知設定。</summary>
+internal enum NotifyLevel { All, Mention, None }
+
+internal static class NotifyLevels
+{
+    /// <summary>沒存過（舊版的設定）或看不懂的值當成「所有的新訊息」，跟加這個欄位之前一樣。</summary>
+    public static NotifyLevel Parse(string saved) => saved switch
+    {
+        "mention" => NotifyLevel.Mention,
+        "none" => NotifyLevel.None,
+        _ => NotifyLevel.All,
+    };
+}
+
 /// <param name="IsFollowingThread">這則是回覆，而且使用者追蹤那個討論串。</param>
 /// <param name="ThreadRepliesEnabled">設定欄位「討論串有新回覆時通知」。</param>
 /// <param name="QuietChannelIds">設定欄位「這些頻道不用每則都通知」。</param>
+/// <param name="Level">設定欄位「通知內容」。</param>
 /// <param name="ChannelTooLargeForChannelWide">頻道成員達 1000 人，@channel、@all、@here 不算（筆記第 1 題）。人數由呼叫端查。</param>
 internal sealed record MessageFacts(
     Post Post, Channel Channel, ChannelMember Member, Me Me,
     bool IsFollowingThread,
     bool ThreadRepliesEnabled,
     IReadOnlySet<string> QuietChannelIds,
-    bool ChannelTooLargeForChannelWide = false);
+    bool ChannelTooLargeForChannelWide = false,
+    NotifyLevel Level = NotifyLevel.All);
 
 /// <summary>
 /// 決定一則訊息要不要跳、歸成哪一種。順序和理由見設計文件第 6 節、docs/mattermost-server-notes.md 第 2、8 題。
 /// </summary>
 internal static class MessageClassifier
 {
-    public static MessageCategory? Classify(MessageFacts facts)
+    public static MessageCategory? Classify(MessageFacts facts) => facts.Level switch
+    {
+        NotifyLevel.None => null,
+        NotifyLevel.Mention when ClassifyAll(facts) == MessageCategory.WatchedChannel => null,
+        _ => ClassifyAll(facts),
+    };
+
+    private static MessageCategory? ClassifyAll(MessageFacts facts)
     {
         var post = facts.Post;
 

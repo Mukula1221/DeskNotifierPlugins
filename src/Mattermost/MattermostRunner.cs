@@ -41,6 +41,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     private string _password = "";
     private bool _threadRepliesEnabled;
     private HashSet<string> _quietChannels = [];
+    private NotifyLevel _notifyLevel;
     private Checkpoint? _checkpoint;
 
     private Me _me = null!;
@@ -56,6 +57,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         _password = context.Values.Secret("password") ?? "";
         _threadRepliesEnabled = context.Values.Toggle("threads");
         _quietChannels = [.. context.Values.List("quietChannels")];
+        _notifyLevel = NotifyLevels.Parse(context.Values.Text("notify"));
         _checkpoint = Checkpoint.TryParse(context.LoadCheckpoint());
 
         try
@@ -473,7 +475,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     {
         var member = _members.GetValueOrDefault(channel.Id) ?? new ChannelMember(channel.Id, 0, false, "");
         var following = await IsFollowingAsync(post, channel, followers, threads, ct);
-        var facts = new MessageFacts(post, channel, member, _me, following, _threadRepliesEnabled, _quietChannels);
+        var facts = new MessageFacts(post, channel, member, _me, following, _threadRepliesEnabled, _quietChannels, Level: _notifyLevel);
 
         // 查人數要多一次 API，只在整個頻道的提及會改變結果時才查
         if (!IsIgnoredAnyway(post) && channel.Type is "O" or "P" && MessageClassifier.ChannelWideMentionDecides(facts))

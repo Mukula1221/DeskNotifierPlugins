@@ -12,9 +12,9 @@ public class MessageClassifierTests
         new("p1", "c1", rootId, userId, message, type, 100, false, fromWebhook, force, addedUserId, attachments ?? []);
 
     private static MessageFacts Facts(Post? post = null, string channelType = "O", bool muted = false, bool following = false, bool threadsOn = true,
-        bool quiet = false, string ignoreChannelMentions = "", bool tooLarge = false) =>
+        bool quiet = false, string ignoreChannelMentions = "", bool tooLarge = false, NotifyLevel level = NotifyLevel.All) =>
         new(post ?? PostOf(), new Channel("c1", "t1", channelType, "town", "測試環境", 0), new ChannelMember("c1", 0, muted, ignoreChannelMentions), Ming,
-            following, threadsOn, quiet ? new HashSet<string> { "c1" } : new HashSet<string>(), tooLarge);
+            following, threadsOn, quiet ? new HashSet<string> { "c1" } : new HashSet<string>(), tooLarge, level);
 
     private static MessageCategory? Classify(MessageFacts facts) => MessageClassifier.Classify(facts);
 
@@ -157,4 +157,30 @@ public class MessageClassifierTests
 
     [Fact] public void MutedChannel_ForceNotification_Quiet_IsSkipped() =>
         Assert.Null(Classify(Facts(PostOf(force: true), muted: true, quiet: true)));
+
+    [Fact] public void MentionLevel_ChannelMessage_IsIgnored() => Assert.Null(Classify(Facts(level: NotifyLevel.Mention)));
+
+    [Fact] public void MentionLevel_DirectGroupMentionAndFollowedThread_StillNotify()
+    {
+        Assert.Equal(MessageCategory.Direct, Classify(Facts(channelType: "D", level: NotifyLevel.Mention)));
+        Assert.Equal(MessageCategory.Group, Classify(Facts(channelType: "G", level: NotifyLevel.Mention)));
+        Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@ming 看一下"), level: NotifyLevel.Mention)));
+        Assert.Equal(MessageCategory.ThreadReply, Classify(Facts(PostOf(rootId: "r"), following: true, level: NotifyLevel.Mention)));
+    }
+
+    [Fact] public void NoneLevel_NothingNotifies()
+    {
+        Assert.Null(Classify(Facts(channelType: "D", level: NotifyLevel.None)));
+        Assert.Null(Classify(Facts(PostOf("@ming 看一下"), level: NotifyLevel.None)));
+        Assert.Null(Classify(Facts(PostOf(rootId: "r"), following: true, level: NotifyLevel.None)));
+        Assert.Null(Classify(Facts(level: NotifyLevel.None)));
+    }
+
+    [Theory]
+    [InlineData("all", "All")]
+    [InlineData("mention", "Mention")]
+    [InlineData("none", "None")]
+    [InlineData("", "All")]
+    [InlineData("something-new", "All")]
+    public void NotifyLevel_ParsesTheSavedValue(string saved, string expected) => Assert.Equal(expected, NotifyLevels.Parse(saved).ToString());
 }
