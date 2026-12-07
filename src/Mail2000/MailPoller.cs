@@ -37,6 +37,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var context = new RuleContext(settings.Account, now, previous.LastPollAt, previous.RecentMessageIdHashes.ToHashSet());
         var found = new List<(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash)>();
         var hashesThisPoll = new HashSet<string>();
+        var unavailable = new HashSet<string>();
 
         foreach (var folder in watched)
         {
@@ -46,6 +47,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             var position = await PositionOfAsync(folder, all, ct);
             if (position is null)
             {
+                unavailable.Add(folder.FullName);
                 // 下一輪從上次的位置接著讀，打不開的這段時間到的信才不會漏
                 if (last is not null) positions[folder.FullName] = last;
                 continue;
@@ -74,6 +76,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             {
                 ThrowIfInbox(folder, e);
                 log($"{path}：資料夾打不開，這一輪跳過");
+                unavailable.Add(folder.FullName);
                 if (last is not null) positions[folder.FullName] = last;
                 continue;
             }
@@ -117,7 +120,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             positions[folder.FullName] = new FolderPosition(position.UidValidity, Math.Max(next, fetchedNext));
         }
 
-        var (kept, readElsewhere) = await CheckTrackedAsync(previous.Unread, watched, ct);
+        var (kept, readElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
         var sorted = found.OrderBy(f => f.ReceivedAt).ToList();
 
         var result = new Checkpoint(
@@ -149,16 +152,19 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     }
 
     private async Task<(List<TrackedMail> Kept, List<string> ReadElsewhere)> CheckTrackedAsync(
-        IReadOnlyList<TrackedMail> tracked, IReadOnlyList<MailFolder> watched, CancellationToken ct)
+        IReadOnlyList<TrackedMail> tracked, IReadOnlyList<MailFolder> watched, IReadOnlySet<string> unavailable, CancellationToken ct)
     {
         var watchedNames = watched.Select(f => f.FullName).ToHashSet();
-        var states = new Dictionary<string, FolderStates?>();
+        var unopened = new HashSet<string>(unavailable);
+        var states = new Dictionary<string, FolderStates>();
         foreach (var group in tracked.GroupBy(t => t.Folder))
         {
-            // 資料夾被刪、被改名，或使用者剛勾成不用跳通知：不再查，直接收掉
-            states[group.Key] = watchedNames.Contains(group.Key)
-                ? await server.GetStatesAsync(group.Key, [.. group.Select(t => t.Uid).Distinct()], ct)
-                : null;
+            // 不在這次要查的清單（被刪、被改名、使用者剛勾成不用跳通知）就不問主機，下面直接收掉
+            if (!watchedNames.Contains(group.Key) || unopened.Contains(group.Key)) continue;
+
+            var folderStates = await server.GetStatesAsync(group.Key, [.. group.Select(t => t.Uid).Distinct()], ct);
+            if (folderStates is null) unopened.Add(group.Key);
+            else states[group.Key] = folderStates;
         }
 
         // 照原本的順序走，checkpoint 超過上限時留下的才會是最新的
@@ -166,10 +172,12 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var readElsewhere = new List<string>();
         foreach (var mail in tracked)
         {
-            var isStillUnread = states[mail.Folder] is { } folder
-                && folder.UidValidity == mail.UidValidity
-                && folder.States.TryGetValue(mail.Uid, out var state)
-                && !state.IsSeen && !state.IsDeleted;
+            // 資料夾還在清單上、只是這一輪打不開：信可能還沒讀，先留著，打得開的那一輪再確認
+            var isStillUnread = unopened.Contains(mail.Folder)
+                || (states.TryGetValue(mail.Folder, out var folder)
+                    && folder.UidValidity == mail.UidValidity
+                    && folder.States.TryGetValue(mail.Uid, out var state)
+                    && !state.IsSeen && !state.IsDeleted);
             if (isStillUnread) kept.Add(mail);
             else readElsewhere.Add(mail.Id);
         }

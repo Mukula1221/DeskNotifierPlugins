@@ -227,11 +227,47 @@ public class MailPollerTests
         _mailbox.SetValidity("重建", 2);
         var third = await PollAsync(second.Checkpoint);
 
+        // 「壞掉」還在清單上，只是這一輪打不開，裡面的通知要留著
         Assert.Equivalent(
-            new[] { $"1:{seen}:INBOX", $"1:{deleted}:INBOX", $"1:{gone}:INBOX", "1:1:改名前", "1:1:壞掉", "1:1:重建" },
+            new[] { $"1:{seen}:INBOX", $"1:{deleted}:INBOX", $"1:{gone}:INBOX", "1:1:改名前", "1:1:重建" },
             third.ReadElsewhere);
-        Assert.Equal([new TrackedMail("INBOX", 1, stillUnread)], Parsed(third).Unread);
+        Assert.Equal([new TrackedMail("INBOX", 1, stillUnread), new TrackedMail("壞掉", 1, 1)], Parsed(third).Unread);
         Assert.Empty(third.Items);
+    }
+
+    [Fact]
+    public async Task TrackedMailInABrokenFolder_IsKept_UntilTheFolderOpensAgain()
+    {
+        _mailbox.AddFolder("專案");
+        var checkpoint = await PollAndWaitAsync(null);
+        var read = _mailbox.Deliver("專案", Now);
+        var unread = _mailbox.Deliver("專案", Now);
+        var second = await PollAsync(checkpoint);
+        Assert.Equal(2, second.Items.Count);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        // 打不開的這一輪使用者在網頁讀了一封，下一輪打得開才收掉那一封
+        _mailbox.Break("專案");
+        _mailbox.SetFlags("專案", read, isSeen: true);
+        var third = await PollAsync(second.Checkpoint);
+        Assert.Empty(third.ReadElsewhere);
+        Assert.Equal([new TrackedMail("專案", 1, read), new TrackedMail("專案", 1, unread)], Parsed(third).Unread);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        // 問位置成功，問狀態時才打不開，一樣留著
+        _mailbox.Break("專案", false);
+        _mailbox.HideStates("專案");
+        var fourth = await PollAsync(third.Checkpoint);
+        Assert.Empty(fourth.ReadElsewhere);
+        Assert.Equal(2, Parsed(fourth).Unread.Count);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        _mailbox.HideStates("專案", false);
+        var fifth = await PollAsync(fourth.Checkpoint);
+
+        Assert.Equal([$"1:{read}:專案"], fifth.ReadElsewhere);
+        Assert.Equal([new TrackedMail("專案", 1, unread)], Parsed(fifth).Unread);
+        Assert.Empty(fifth.Items);
     }
 
     [Fact]

@@ -21,6 +21,7 @@ internal sealed class FakeMailbox
         public uint Validity { get; set; } = validity;
         public uint UidNext { get; set; } = 1;
         public bool IsBroken { get; set; }
+        public bool HidesStates { get; set; }
         public List<MailSummary> Mails { get; } = [];
     }
 
@@ -79,6 +80,12 @@ internal sealed class FakeMailbox
     public void Break(string fullName, bool isBroken = true)
     {
         lock (_gate) Find(fullName)!.IsBroken = isBroken;
+    }
+
+    /// <summary>問位置、讀新信照常，只有問狀態時回傳 null，模擬兩個指令之間資料夾變成打不開。</summary>
+    public void HideStates(string fullName, bool hides = true)
+    {
+        lock (_gate) Find(fullName)!.HidesStates = hides;
     }
 
     public void SetValidity(string fullName, uint validity)
@@ -156,7 +163,7 @@ internal sealed class FakeMailbox
     {
         lock (_gate)
         {
-            if (Find(folder) is not { IsBroken: false } target) return null;
+            if (Find(folder) is not { IsBroken: false, HidesStates: false } target) return null;
             var states = target.Mails.Where(m => uids.Contains(m.Uid)).ToDictionary(m => m.Uid, m => new MailState(m.IsSeen, m.IsDeleted));
             return new FolderStates(target.Validity, states);
         }
