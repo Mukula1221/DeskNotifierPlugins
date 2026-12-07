@@ -154,4 +154,7 @@ public class MessageClassifierTests
 
     [Fact] public void MutedChannel_ForceNotification_Mention_IsMention() =>
         Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@ming 看一下", force: true), muted: true)));
+
+    [Fact] public void MutedChannel_ForceNotification_Quiet_IsSkipped() =>
+        Assert.Null(Classify(Facts(PostOf(force: true), muted: true, quiet: true)));
 }

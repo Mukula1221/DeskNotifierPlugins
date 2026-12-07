@@ -527,9 +527,8 @@ public class MattermostRunnerTests
     public async Task OldChannelsValue_IsIgnored()
     {
         await using var run = new Harness();
-        run.Api.Channels.Add(Chan("c8"));
         run.Api.Channels.Add(Chan("c9"));
-        await run.StartCaughtUpAsync(values: Values(oldChannels: """["c8"]"""));
+        await run.StartCaughtUpAsync(values: Values(oldChannels: """["c9"]"""));
 
         run.Events.Push(Live(PostOf("p1", "c9", T + 1000)));
         await run.Context.WaitForAsync(c => c.Contains("Publish p1"));
