@@ -6,13 +6,13 @@ internal enum MessageCategory { Direct, Group, Mention, ThreadReply, WatchedChan
 
 /// <param name="IsFollowingThread">這則是回覆，而且使用者追蹤那個討論串。</param>
 /// <param name="ThreadRepliesEnabled">設定欄位「討論串有新回覆時通知」。</param>
-/// <param name="WatchedChannelIds">設定欄位「這些頻道的每則訊息都通知」。</param>
+/// <param name="QuietChannelIds">設定欄位「這些頻道不用每則都通知」。</param>
 /// <param name="ChannelTooLargeForChannelWide">頻道成員達 1000 人，@channel、@all、@here 不算（筆記第 1 題）。人數由呼叫端查。</param>
 internal sealed record MessageFacts(
     Post Post, Channel Channel, ChannelMember Member, Me Me,
     bool IsFollowingThread,
     bool ThreadRepliesEnabled,
-    IReadOnlySet<string> WatchedChannelIds,
+    IReadOnlySet<string> QuietChannelIds,
     bool ChannelTooLargeForChannelWide = false);
 
 /// <summary>
@@ -31,23 +31,18 @@ internal static class MessageClassifier
         if (post.Type.StartsWith("system_", StringComparison.Ordinal) && !addedMe) return null;
 
         var isReply = post.RootId.Length > 0;
-        var watched = facts.WatchedChannelIds.Contains(facts.Channel.Id);
+        var quiet = facts.QuietChannelIds.Contains(facts.Channel.Id);
         var followedReply = isReply && facts.IsFollowingThread && facts.ThreadRepliesEnabled;
 
-        // 網頁版的靜音檢查排在頻道種類和提到你之前，所以靜音的私訊、提到你都不跳
-        if (facts.Member.IsMuted && !post.ForceNotification)
-        {
-            if (addedMe || !watched) return null;
-            if (!isReply) return MessageCategory.WatchedChannel;
-            return followedReply ? MessageCategory.ThreadReply : null;
-        }
+        // 網頁版的靜音檢查排在頻道種類和提到你之前，所以靜音的頻道什麼都不跳，除非帶 force_notification
+        if (facts.Member.IsMuted && !post.ForceNotification) return null;
 
         if (addedMe) return MessageCategory.Mention;
         if (facts.Channel.Type == "D") return MessageCategory.Direct;
         if (facts.Channel.Type == "G") return MessageCategory.Group;
         if (MentionsMe(facts)) return MessageCategory.Mention;
         if (followedReply) return MessageCategory.ThreadReply;
-        if (!isReply && watched) return MessageCategory.WatchedChannel;
+        if (!isReply && !quiet) return MessageCategory.WatchedChannel;
         return null;
     }
 

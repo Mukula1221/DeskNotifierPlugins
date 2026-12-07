@@ -16,11 +16,15 @@ public class MattermostRunnerTests
     private static readonly long T = Now.ToUnixTimeMilliseconds();
     private static readonly long Day = (long)TimeSpan.FromDays(1).TotalMilliseconds;
 
-    private static FieldValues Values(string channels = "[]", bool threads = true) =>
-        new(new Dictionary<string, string>
+    private static FieldValues Values(string quietChannels = "[]", bool threads = true, string? oldChannels = null)
+    {
+        var stored = new Dictionary<string, string>
         {
-            ["server"] = "https://chat.example.com", ["account"] = "ming", ["threads"] = threads ? "true" : "false", ["channels"] = channels,
-        }, key => key == "password" ? FakeMattermostApi.Password : null);
+            ["server"] = "https://chat.example.com", ["account"] = "ming", ["threads"] = threads ? "true" : "false", ["quietChannels"] = quietChannels,
+        };
+        if (oldChannels is not null) stored["channels"] = oldChannels;
+        return new FieldValues(stored, key => key == "password" ? FakeMattermostApi.Password : null);
+    }
 
     private static Channel Chan(string id, string type = "O", long lastPostAt = 0) =>
         new(id, type is "D" or "G" ? "" : "t1", type, id, type is "D" or "G" ? "" : "測試環境", lastPostAt);
@@ -329,7 +333,7 @@ public class MattermostRunnerTests
     public async Task Live_IgnoredMessage_StillAdvancesCheckpoint()
     {
         await using var run = new Harness();
-        await run.StartCaughtUpAsync();
+        await run.StartCaughtUpAsync(values: Values(quietChannels: """["c1"]"""));
 
         run.Events.Push(Live(PostOf("p1", "c1", T + 1000, "大家早")));
         await run.Context.WaitForAsync(c => c.Contains($"SaveCheckpoint {CheckpointAt(T + 1000)}"));
@@ -412,7 +416,7 @@ public class MattermostRunnerTests
         run.Api.Channels.Add(Chan("small"));
         run.Api.MemberCounts["big"] = 1000;
         run.Api.MemberCounts["small"] = 999;
-        await run.StartCaughtUpAsync();
+        await run.StartCaughtUpAsync(values: Values(quietChannels: """["big","small"]"""));
 
         run.Events.Push(
             Live(PostOf("p1", "big", T + 1000, "@channel 開會")),
@@ -494,11 +498,38 @@ public class MattermostRunnerTests
     }
 
     [Fact]
-    public async Task Live_WatchedChannel_RootPostPublished()
+    public async Task Live_UnquietChannel_RootPostPublished()
     {
         await using var run = new Harness();
         run.Api.Channels.Add(Chan("c9"));
-        await run.StartCaughtUpAsync(values: Values(channels: """["c9"]"""));
+        await run.StartCaughtUpAsync();
+
+        run.Events.Push(Live(PostOf("p1", "c9", T + 1000)));
+        await run.Context.WaitForAsync(c => c.Contains("Publish p1"));
+
+        Assert.Equal("華 陳 在 測試環境", Assert.Single(run.Context.Items).Title);
+    }
+
+    [Fact]
+    public async Task Live_QuietChannel_RootPostSkipped()
+    {
+        await using var run = new Harness();
+        run.Api.Channels.Add(Chan("c9"));
+        await run.StartCaughtUpAsync(values: Values(quietChannels: """["c9"]"""));
+
+        run.Events.Push(Live(PostOf("p1", "c9", T + 1000)));
+        await run.SettleAsync();
+
+        Assert.Empty(run.Context.Items);
+    }
+
+    [Fact]
+    public async Task OldChannelsValue_IsIgnored()
+    {
+        await using var run = new Harness();
+        run.Api.Channels.Add(Chan("c8"));
+        run.Api.Channels.Add(Chan("c9"));
+        await run.StartCaughtUpAsync(values: Values(oldChannels: """["c8"]"""));
 
         run.Events.Push(Live(PostOf("p1", "c9", T + 1000)));
         await run.Context.WaitForAsync(c => c.Contains("Publish p1"));

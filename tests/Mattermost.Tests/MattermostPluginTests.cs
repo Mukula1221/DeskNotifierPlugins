@@ -12,7 +12,7 @@ public class MattermostPluginTests
     [Fact] public void Description_PassesContractChecks() => PluginContractChecks.CheckDescription(new MattermostPlugin());
 
     [Fact] public void Fields_AreTheAgreedKeysInOrder() =>
-        Assert.Equal(["server", "account", "password", "threads", "channels"], new MattermostPlugin().Fields.Select(f => f.Key));
+        Assert.Equal(["server", "account", "password", "threads", "quietChannels"], new MattermostPlugin().Fields.Select(f => f.Key));
 
     [Fact] public void Account_IsIdentityAndWarnsAboutOnlineStatus()
     {
@@ -22,6 +22,16 @@ public class MattermostPluginTests
     }
 
     [Fact] public void Threads_IsOnByDefault() => Assert.Equal("true", new MattermostPlugin().Fields.Single(f => f.Key == "threads").Default);
+
+    [Fact] public void QuietChannels_IsOptionalMultiChoiceLoadedFromServer()
+    {
+        var field = new MattermostPlugin().Fields.Single(f => f.Key == "quietChannels");
+        Assert.Equal("這些頻道不用每則都通知", field.Label);
+        Assert.Equal(FieldKind.MultiChoice, field.Kind);
+        Assert.True(field.LoadsChoices);
+        Assert.False(field.IsRequired);
+        Assert.Null(field.Help);
+    }
 
     // 設計文件第 10 節：插件只能參考 PluginSdk
     [Fact] public void Plugin_ReferencesOnlyTheSdkAndDotNet()
@@ -89,7 +99,7 @@ public class MattermostPluginTests
              {"id":"c3","team_id":"t1","type":"O","display_name":"charlie"}]
             """);
 
-        var choices = await new MattermostPlugin(() => handler).LoadChoicesAsync("channels", Values(), CancellationToken.None);
+        var choices = await new MattermostPlugin(() => handler).LoadChoicesAsync("quietChannels", Values(), CancellationToken.None);
 
         Assert.Equal([new FieldChoice("c2", "Alpha"), new FieldChoice("c1", "beta"), new FieldChoice("c3", "charlie")], choices);
         Assert.Equal("POST /api/v4/users/logout", $"{handler.Requests.Last().Method} {handler.Requests.Last().Path}");
@@ -106,7 +116,7 @@ public class MattermostPluginTests
             """);
         handler.On("GET", "/api/v4/users/me/teams", """[{"id":"t1","name":"team-a","display_name":"團隊甲"},{"id":"t2","name":"team-b","display_name":"團隊乙"}]""");
 
-        var choices = await new MattermostPlugin(() => handler).LoadChoicesAsync("channels", Values(), CancellationToken.None);
+        var choices = await new MattermostPlugin(() => handler).LoadChoicesAsync("quietChannels", Values(), CancellationToken.None);
 
         Assert.Equivalent(new[] { "公告", "測試環境（團隊甲）", "測試環境（團隊乙）" }, choices.Select(c => c.Label).ToArray());
         Assert.Equal("c1", choices.Single(c => c.Label == "測試環境（團隊甲）").Value);
@@ -121,7 +131,7 @@ public class MattermostPluginTests
             [{"id":"c1","team_id":"t1","type":"O","display_name":"公告"},{"id":"c2","team_id":"t1","type":"P","display_name":"公告"}]
             """);
 
-        var choices = await new MattermostPlugin(() => handler).LoadChoicesAsync("channels", Values(), CancellationToken.None);
+        var choices = await new MattermostPlugin(() => handler).LoadChoicesAsync("quietChannels", Values(), CancellationToken.None);
 
         Assert.Equal(["公告", "公告"], choices.Select(c => c.Label));
     }
@@ -132,6 +142,7 @@ public class MattermostPluginTests
         var handler = Server();
 
         await Assert.ThrowsAsync<ArgumentException>(() => new MattermostPlugin(() => handler).LoadChoicesAsync("threads", Values(), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => new MattermostPlugin(() => handler).LoadChoicesAsync("channels", Values(), CancellationToken.None));
 
         Assert.Empty(handler.Requests);
     }
@@ -210,7 +221,7 @@ public class MattermostPluginTests
         var failures = new[]
         {
             await Record.ExceptionAsync(() => plugin.TestConnectionAsync(Values(), CancellationToken.None)),
-            await Record.ExceptionAsync(() => plugin.LoadChoicesAsync("channels", Values(), CancellationToken.None)),
+            await Record.ExceptionAsync(() => plugin.LoadChoicesAsync("quietChannels", Values(), CancellationToken.None)),
         };
 
         Assert.All(failures, ex =>

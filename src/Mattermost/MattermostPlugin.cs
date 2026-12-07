@@ -45,7 +45,7 @@ public sealed class MattermostPlugin : INotifierPlugin
         },
         new("password", "密碼", FieldKind.Secret) { IsRequired = true },
         new("threads", "討論串有新回覆時通知", FieldKind.Toggle) { Default = "true" },
-        new("channels", "這些頻道的每則訊息都通知", FieldKind.MultiChoice) { LoadsChoices = true },
+        new("quietChannels", "這些頻道不用每則都通知", FieldKind.MultiChoice) { LoadsChoices = true },
     ];
 
     /// <inheritdoc />
@@ -55,7 +55,7 @@ public sealed class MattermostPlugin : INotifierPlugin
     /// <inheritdoc />
     public async Task<IReadOnlyList<FieldChoice>> LoadChoicesAsync(string fieldKey, FieldValues values, CancellationToken ct)
     {
-        if (fieldKey != "channels") throw new ArgumentException($"欄位 {fieldKey} 沒有選項可以載入。", nameof(fieldKey));
+        if (fieldKey != "quietChannels") throw new ArgumentException($"欄位 {fieldKey} 沒有選項可以載入。", nameof(fieldKey));
 
         return await UseSignedInAsync(values, ListChannelChoicesAsync, ct);
     }

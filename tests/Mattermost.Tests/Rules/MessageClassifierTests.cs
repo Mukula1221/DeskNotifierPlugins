@@ -12,9 +12,9 @@ public class MessageClassifierTests
         new("p1", "c1", rootId, userId, message, type, 100, false, fromWebhook, force, addedUserId, attachments ?? []);
 
     private static MessageFacts Facts(Post? post = null, string channelType = "O", bool muted = false, bool following = false, bool threadsOn = true,
-        bool watched = false, string ignoreChannelMentions = "", bool tooLarge = false) =>
+        bool quiet = false, string ignoreChannelMentions = "", bool tooLarge = false) =>
         new(post ?? PostOf(), new Channel("c1", "t1", channelType, "town", "測試環境", 0), new ChannelMember("c1", 0, muted, ignoreChannelMentions), Ming,
-            following, threadsOn, watched ? new HashSet<string> { "c1" } : new HashSet<string>(), tooLarge);
+            following, threadsOn, quiet ? new HashSet<string> { "c1" } : new HashSet<string>(), tooLarge);
 
     private static MessageCategory? Classify(MessageFacts facts) => MessageClassifier.Classify(facts);
 
@@ -64,19 +64,19 @@ public class MessageClassifierTests
     [Fact] public void MentionOnlyInAttachmentFallback_IsIgnored()
     {
         var card = new PostAttachment("@ming", "", "", []);
-        Assert.Null(Classify(Facts(PostOf("", attachments: [card]))));
+        Assert.Null(Classify(Facts(PostOf("", attachments: [card]), quiet: true)));
     }
 
     [Fact] public void ChannelWideMention_FollowsChannelIgnoreSetting()
     {
         Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@channel 開會"))));
-        Assert.Null(Classify(Facts(PostOf("@channel 開會"), ignoreChannelMentions: "on")));
+        Assert.Null(Classify(Facts(PostOf("@channel 開會"), ignoreChannelMentions: "on", quiet: true)));
     }
 
     // 筆記第 1 題：頻道成員達 1000 人時整個頻道的提及不算，@帳號照算
     [Fact] public void ChannelWideMention_ChannelTooLarge_IsIgnored()
     {
-        Assert.Null(Classify(Facts(PostOf("@channel 開會"), tooLarge: true)));
+        Assert.Null(Classify(Facts(PostOf("@channel 開會"), tooLarge: true, quiet: true)));
         Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@channel @ming 開會"), tooLarge: true)));
     }
 
@@ -109,29 +109,38 @@ public class MessageClassifierTests
 
     [Fact] public void UnfollowedThreadReply_IsIgnored() => Assert.Null(Classify(Facts(PostOf(rootId: "r"))));
 
-    [Fact] public void WatchedChannelRootPost_IsWatchedChannel() =>
-        Assert.Equal(MessageCategory.WatchedChannel, Classify(Facts(watched: true)));
+    [Fact] public void UnquietChannel_EveryPostNotifies() =>
+        Assert.Equal(MessageCategory.WatchedChannel, Classify(Facts()));
 
-    // 設計文件第 6 節第 7 條：指定頻道只算直接發的，討論串回覆沒追蹤就不跳
-    [Fact] public void WatchedChannelThreadReply_FollowsThreadRules()
+    [Fact] public void QuietChannel_PostWithoutMention_IsSkipped() => Assert.Null(Classify(Facts(quiet: true)));
+
+    [Fact] public void QuietChannel_Mention_StillNotifies() =>
+        Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@ming 看一下"), quiet: true)));
+
+    // 「每則都通知」只算直接發在頻道裡的訊息，沒追蹤的討論串回覆不跳
+    [Fact] public void UnquietChannel_ReplyInThreadYouDontFollow_IsSkipped() =>
+        Assert.Null(Classify(Facts(PostOf(rootId: "r"))));
+
+    [Fact] public void QuietChannel_FollowedThreadReply_IsThreadReply() =>
+        Assert.Equal(MessageCategory.ThreadReply, Classify(Facts(PostOf(rootId: "r"), quiet: true, following: true)));
+
+    [Fact] public void DirectAndGroup_StayDirectAndGroup()
     {
-        Assert.Null(Classify(Facts(PostOf(rootId: "r"), watched: true)));
-        Assert.Equal(MessageCategory.ThreadReply, Classify(Facts(PostOf(rootId: "r"), watched: true, following: true)));
+        Assert.Equal(MessageCategory.Direct, Classify(Facts(channelType: "D")));
+        Assert.Equal(MessageCategory.Group, Classify(Facts(channelType: "G")));
     }
 
-    [Fact] public void MutedChannelMention_IsIgnored() => Assert.Null(Classify(Facts(PostOf("@ming 看一下"), muted: true)));
-
-    [Fact] public void MutedButWatchedChannel_RootPost_IsWatchedChannel() =>
-        Assert.Equal(MessageCategory.WatchedChannel, Classify(Facts(muted: true, watched: true)));
-
-    [Fact] public void MutedButWatched_FollowedThreadReply_IsThreadReply() =>
-        Assert.Equal(MessageCategory.ThreadReply, Classify(Facts(PostOf(rootId: "r"), muted: true, watched: true, following: true)));
-
-    [Fact] public void MutedButWatched_FollowedThreadReply_SettingOff_IsIgnored() =>
-        Assert.Null(Classify(Facts(PostOf(rootId: "r"), muted: true, watched: true, following: true, threadsOn: false)));
-
-    [Fact] public void MutedNotWatched_FollowedThreadReply_IsIgnored() =>
+    [Fact] public void MutedChannel_NothingNotifies()
+    {
+        Assert.Null(Classify(Facts(muted: true)));
         Assert.Null(Classify(Facts(PostOf(rootId: "r"), muted: true, following: true)));
+        Assert.Null(Classify(Facts(PostOf("@ming 看一下"), muted: true)));
+        Assert.Null(Classify(Facts(PostOf("某某把你加進頻道", type: "system_add_to_channel", addedUserId: "me"), muted: true)));
+    }
+
+    // 網頁版的靜音檢查帶 force_notification 就放行，之後和沒靜音的頻道一樣判斷
+    [Fact] public void MutedChannel_ForceNotification_IsJudgedLikeUnmuted() =>
+        Assert.Equal(MessageCategory.WatchedChannel, Classify(Facts(PostOf(force: true), muted: true)));
 
     // 網頁版靜音檢查排在頻道種類之前，私訊和群組私訊一樣不跳（筆記第 2 題）
     [Fact] public void MutedDirect_FollowsServerNotes()
@@ -145,6 +154,4 @@ public class MessageClassifierTests
 
     [Fact] public void MutedChannel_ForceNotification_Mention_IsMention() =>
         Assert.Equal(MessageCategory.Mention, Classify(Facts(PostOf("@ming 看一下", force: true), muted: true)));
-
-    [Fact] public void PlainChannelMessage_IsIgnored() => Assert.Null(Classify(Facts()));
 }
