@@ -1,0 +1,216 @@
+using System.Net.Security;
+using MailKit;
+using MailKit.Net.Imap;
+using MailKit.Security;
+
+namespace DeskNotifier.Plugins.Mail2000.Imap;
+
+internal sealed class ImapMailServer : IMailServer
+{
+    private const MessageSummaryItems SummaryItems =
+        MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.InternalDate
+        | MessageSummaryItems.Flags;
+
+    private readonly ImapClient _client = new() { Timeout = 30_000 };
+    private readonly int _port;
+
+    public ImapMailServer() : this(993, null)
+    {
+    }
+
+    // 只給測試：換 port 和憑證檢查。certificateCheck 是 null 代表用系統預設的檢查
+    internal ImapMailServer(int port, RemoteCertificateValidationCallback? certificateCheck)
+    {
+        _port = port;
+        if (certificateCheck is not null)
+        {
+            _client.ServerCertificateValidationCallback = certificateCheck;
+        }
+    }
+
+    public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
+    {
+        await _client.ConnectAsync(host, _port, SecureSocketOptions.SslOnConnect, ct);
+
+        // MailKit 用 SASL 登入失敗後，會自動改用 LOGIN 再送一次密碼，可能讓帳號被鎖住。清掉 SASL 就只會送一次
+        _client.AuthenticationMechanisms.Clear();
+        await _client.AuthenticateAsync(account, password, ct);
+    }
+
+    public async Task<IReadOnlyList<MailFolder>> ListFoldersAsync(CancellationToken ct)
+    {
+        var result = new List<MailFolder>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var root in _client.PersonalNamespaces)
+        {
+            foreach (var folder in await _client.GetFoldersAsync(root, cancellationToken: ct))
+            {
+                await AddAsync(folder, null);
+            }
+        }
+
+        return result;
+
+        async Task AddAsync(IMailFolder folder, string? parent)
+        {
+            // 有的主機會把子資料夾也列在上一層的結果裡，用完整名稱去重
+            if (!seen.Add(folder.FullName))
+            {
+                return;
+            }
+
+            var attributes = folder.Attributes;
+            result.Add(new MailFolder(
+                folder.FullName, folder.Name, parent, RoleOf(folder),
+                !attributes.HasFlag(FolderAttributes.NoSelect) && !attributes.HasFlag(FolderAttributes.NonExistent)));
+
+            if (attributes.HasFlag(FolderAttributes.HasNoChildren))
+            {
+                return;
+            }
+
+            foreach (var child in await folder.GetSubfoldersAsync(false, ct))
+            {
+                await AddAsync(child, folder.FullName);
+            }
+        }
+    }
+
+    public async Task<FolderPosition> GetPositionAsync(string folder, CancellationToken ct)
+    {
+        try
+        {
+            var target = await _client.GetFolderAsync(folder, ct);
+            await target.StatusAsync(StatusItems.UidNext | StatusItems.UidValidity, ct);
+            return new FolderPosition(target.UidValidity, target.UidNext?.Id ?? 1);
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            throw new FolderUnavailableException(folder, error);
+        }
+    }
+
+    public async Task<IReadOnlyList<MailSummary>> FetchNewAsync(
+        string folder, uint fromUid, int limit, CancellationToken ct)
+    {
+        IMailFolder target;
+        try
+        {
+            target = await OpenReadOnlyAsync(folder, ct);
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            throw new FolderUnavailableException(folder, error);
+        }
+
+        // 資料夾裡的新信比 limit 多的話，只抓最後面那幾封，不然第一次連線會把整個資料夾的信都抓下來
+        var uidNext = target.UidNext?.Id ?? fromUid;
+        var start = (uint)Math.Max(Math.Max(fromUid, 1L), (long)uidNext - limit);
+        var summaries = await target.FetchAsync(
+            new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), SummaryItems, ct);
+
+        // 沒有新信時，IMAP 的「UID N:*」仍然會回傳最後一封舊信，要丟掉
+        return
+        [
+            .. summaries
+                .Where(s => s.UniqueId.Id >= fromUid)
+                .OrderBy(s => s.UniqueId.Id)
+                .TakeLast(limit)
+                .Select(ToSummary),
+        ];
+    }
+
+    public async Task<FolderStates?> GetStatesAsync(
+        string folder, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        IMailFolder target;
+        try
+        {
+            target = await OpenReadOnlyAsync(folder, ct);
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return null;
+        }
+
+        var states = new Dictionary<uint, MailState>();
+        if (uids.Count > 0)
+        {
+            var ids = uids.Distinct().Order().Select(uid => new UniqueId(uid)).ToList();
+            var summaries = await target.FetchAsync(ids, MessageSummaryItems.UniqueId | MessageSummaryItems.Flags, ct);
+            foreach (var summary in summaries)
+            {
+                states[summary.UniqueId.Id] = ToState(summary);
+            }
+        }
+
+        return new FolderStates(target.UidValidity, states);
+    }
+
+    public async Task SignOutAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            if (_client.IsConnected)
+            {
+                await _client.DisconnectAsync(quit: true, timeout.Token);
+            }
+        }
+        catch (Exception)
+        {
+            // 登出只是客氣一下，主機不回應或連線已斷都不影響結果，連線照樣關掉
+        }
+        finally
+        {
+            _client.Dispose();
+        }
+    }
+
+    // 只關連線，不送 LOGOUT：主機沒回應時不能卡住
+    public void Dispose() => _client.Dispose();
+
+    private async Task<IMailFolder> OpenReadOnlyAsync(string folder, CancellationToken ct)
+    {
+        var target = await _client.GetFolderAsync(folder, ct);
+
+        // 重新打開才會拿到最新的 UIDNEXT
+        if (target.IsOpen)
+        {
+            await target.CloseAsync(expunge: false, ct);
+        }
+
+        await target.OpenAsync(FolderAccess.ReadOnly, ct);
+        return target;
+    }
+
+    // 主機說「沒有這個資料夾」或「不給打開」。連線斷掉、逾時這類不算，要往上丟
+    private static bool IsFolderProblem(Exception error) => error is FolderNotFoundException or ImapCommandException;
+
+    private static FolderRole RoleOf(IMailFolder folder)
+    {
+        var attributes = folder.Attributes;
+        return folder.FullName.Equals("INBOX", StringComparison.OrdinalIgnoreCase) ? FolderRole.Inbox
+            : attributes.HasFlag(FolderAttributes.Trash) ? FolderRole.Trash
+            : attributes.HasFlag(FolderAttributes.Junk) ? FolderRole.Junk
+            : attributes.HasFlag(FolderAttributes.Sent) ? FolderRole.Sent
+            : attributes.HasFlag(FolderAttributes.Drafts) ? FolderRole.Drafts
+            : FolderRole.Normal;
+    }
+
+    private static MailState ToState(IMessageSummary summary) => new(
+        summary.Flags?.HasFlag(MessageFlags.Seen) == true,
+        summary.Flags?.HasFlag(MessageFlags.Deleted) == true);
+
+    private static MailSummary ToSummary(IMessageSummary summary)
+    {
+        var envelope = summary.Envelope;
+        var from = envelope?.From.Mailboxes.FirstOrDefault();
+        var state = ToState(summary);
+        return new MailSummary(
+            summary.UniqueId.Id, envelope?.MessageId, from?.Name, from?.Address, envelope?.Subject,
+            envelope?.Date, summary.InternalDate ?? envelope?.Date ?? DateTimeOffset.UtcNow,
+            state.IsSeen, state.IsDeleted);
+    }
+}
