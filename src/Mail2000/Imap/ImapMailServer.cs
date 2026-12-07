@@ -28,6 +28,12 @@ internal sealed class ImapMailServer : IMailServer
         }
     }
 
+    // 只給測試：縮短逾時，不用真的等 30 秒
+    internal int TimeoutMilliseconds
+    {
+        set => _client.Timeout = value;
+    }
+
     public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
     {
         await _client.ConnectAsync(host, _port, SecureSocketOptions.SslOnConnect, ct);
@@ -43,38 +49,31 @@ internal sealed class ImapMailServer : IMailServer
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var root in _client.PersonalNamespaces)
         {
+            // MailKit 用「LIST "" "<開頭>*"」一次列出所有層，不用再逐層往下找
             foreach (var folder in await _client.GetFoldersAsync(root, cancellationToken: ct))
             {
-                await AddAsync(folder, null);
+                // 有的主機會重複列同一個資料夾，用完整名稱去重
+                if (!seen.Add(folder.FullName))
+                {
+                    continue;
+                }
+
+                var attributes = folder.Attributes;
+                result.Add(new MailFolder(
+                    folder.FullName, folder.Name, ParentOf(folder), RoleOf(folder),
+                    !attributes.HasFlag(FolderAttributes.NoSelect) && !attributes.HasFlag(FolderAttributes.NonExistent)));
             }
+        }
+
+        // 個人 namespace 是「INBOX.」的主機，列出來的都是 INBOX 底下的資料夾，收件夾本身不在裡面
+        if (seen.Add(_client.Inbox.FullName))
+        {
+            result.Insert(0, new MailFolder(_client.Inbox.FullName, _client.Inbox.Name, null, FolderRole.Inbox, true));
         }
 
         return result;
-
-        async Task AddAsync(IMailFolder folder, string? parent)
-        {
-            // 有的主機會把子資料夾也列在上一層的結果裡，用完整名稱去重
-            if (!seen.Add(folder.FullName))
-            {
-                return;
-            }
-
-            var attributes = folder.Attributes;
-            result.Add(new MailFolder(
-                folder.FullName, folder.Name, parent, RoleOf(folder),
-                !attributes.HasFlag(FolderAttributes.NoSelect) && !attributes.HasFlag(FolderAttributes.NonExistent)));
-
-            if (attributes.HasFlag(FolderAttributes.HasNoChildren))
-            {
-                return;
-            }
-
-            foreach (var child in await folder.GetSubfoldersAsync(false, ct))
-            {
-                await AddAsync(child, folder.FullName);
-            }
-        }
     }
+
 
     public async Task<FolderPosition> GetPositionAsync(string folder, CancellationToken ct)
     {
@@ -187,6 +186,13 @@ internal sealed class ImapMailServer : IMailServer
 
     // 主機說「沒有這個資料夾」或「不給打開」。連線斷掉、逾時這類不算，要往上丟
     private static bool IsFolderProblem(Exception error) => error is FolderNotFoundException or ImapCommandException;
+
+    // 從完整名稱推上層，不看主機列出來的順序
+    private static string? ParentOf(IMailFolder folder)
+    {
+        var index = folder.FullName.LastIndexOf(folder.DirectorySeparator);
+        return index > 0 ? folder.FullName[..index] : null;
+    }
 
     private static FolderRole RoleOf(IMailFolder folder)
     {

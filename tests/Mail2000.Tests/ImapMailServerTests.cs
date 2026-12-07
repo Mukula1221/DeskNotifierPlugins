@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.PluginSdk;
 using MailKit.Security;
 
 namespace DeskNotifier.Plugins.Mail2000.Tests;
@@ -94,6 +95,82 @@ public sealed class ImapMailServerTests : IDisposable
         var mails = await client.FetchNewAsync("INBOX", 100, 200, Ct);
 
         Assert.Empty(mails);
+        // 要真的送出「100:*」，假主機才會回傳 UID 99，上面的 Empty 才證明有濾掉
+        Assert.Contains(_server.Commands, c => c.StartsWith("UID FETCH 100:* ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Folders_HaveTheRightParentWhenTheServerListsChildrenFirst()
+    {
+        _server.ListsInReverse = true;
+        _server.AddFolder("INBOX");
+        _server.AddFolder("專案", @"\Noselect");
+        _server.AddFolder("專案/客戶A");
+        _server.AddFolder("專案/客戶A/2026");
+        var client = await SignedInAsync();
+        var listsBefore = _server.Commands.Count(c => c.StartsWith("LIST", StringComparison.Ordinal));
+
+        var folders = await client.ListFoldersAsync(Ct);
+
+        Assert.Equal(4, folders.Count);
+        Assert.Contains(new MailFolder("專案", "專案", null, FolderRole.Normal, false), folders);
+        Assert.Contains(new MailFolder("專案/客戶A", "客戶A", "專案", FolderRole.Normal, true), folders);
+        Assert.Contains(new MailFolder("專案/客戶A/2026", "2026", "專案/客戶A", FolderRole.Normal, true), folders);
+        Assert.Equal(1, _server.Commands.Count(c => c.StartsWith("LIST", StringComparison.Ordinal)) - listsBefore);
+    }
+
+    [Fact]
+    public async Task Folders_InAnInboxPrefixNamespace_StillIncludeTheInbox()
+    {
+        _server.NamespacePrefix = "INBOX.";
+        _server.Separator = ".";
+        _server.AddFolder("INBOX");
+        _server.AddFolder("INBOX.Trash", @"\Trash");
+        _server.AddFolder("INBOX.專案");
+        var client = await SignedInAsync();
+
+        var folders = await client.ListFoldersAsync(Ct);
+
+        Assert.Equal(3, folders.Count);
+        Assert.Contains(new MailFolder("INBOX", "INBOX", null, FolderRole.Inbox, true), folders);
+        Assert.Contains(new MailFolder("INBOX.Trash", "Trash", "INBOX", FolderRole.Trash, true), folders);
+        Assert.Contains(new MailFolder("INBOX.專案", "專案", "INBOX", FolderRole.Normal, true), folders);
+    }
+
+    [Theory]
+    [InlineData("EXAMINE")]
+    [InlineData("STATUS")]
+    public async Task ServerThatStopsAnswering_BecomesUnreachable(string silentOn)
+    {
+        _server.AddFolder("INBOX").AddRange(1, 3);
+        var client = await SignedInAsync();
+        client.TimeoutMilliseconds = 500;
+        _server.GoSilentOn = silentOn;
+
+        var error = await Record.ExceptionAsync(() => silentOn == "EXAMINE"
+            ? client.FetchNewAsync("INBOX", 1, 10, Ct)
+            : client.GetPositionAsync("INBOX", Ct));
+
+        // MailKit 5 的非同步讀取逾時，丟的是 IOException，裡面包 TimeoutException
+        Assert.IsType<IOException>(error);
+        Assert.IsType<TimeoutException>(error.InnerException);
+        var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: false));
+        Assert.Equal("連不到信箱主機，請確認網址，或有沒有連上公司網路", translated.Message);
+    }
+
+    [Fact]
+    public async Task CancelledByTheCaller_StaysACancellation()
+    {
+        _server.AddFolder("INBOX").AddRange(1, 3);
+        var client = await SignedInAsync();
+        _server.GoSilentOn = "EXAMINE";
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        cts.CancelAfter(300);
+
+        var error = await Record.ExceptionAsync(() => client.FetchNewAsync("INBOX", 1, 10, cts.Token));
+
+        Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Null(MailErrors.Translate(error!, duringConnect: false));
     }
 
     [Fact]

@@ -70,6 +70,15 @@ internal sealed class FakeImapServer : IDisposable
 
     public string Separator { get; set; } = "/";
 
+    // 個人 namespace 的開頭。有些主機是 "INBOX."，所有使用者資料夾都在它底下
+    public string NamespacePrefix { get; set; } = "";
+
+    // 真的主機不保證先列上層資料夾
+    public bool ListsInReverse { get; set; }
+
+    // 收到以這串開頭的指令後就不再回應，模擬指令執行到一半主機當掉
+    public string? GoSilentOn { get; set; }
+
     // 模擬 VPN 斷掉：連線還在，但主機不再回應
     public bool IsSilent { get; set; }
 
@@ -101,6 +110,11 @@ internal sealed class FakeImapServer : IDisposable
         {
             var (tag, command) = (line.Split(' ')[0], line[(line.IndexOf(' ') + 1)..]);
             Commands.Enqueue(command);
+            if (GoSilentOn is not null && command.StartsWith(GoSilentOn, StringComparison.Ordinal))
+            {
+                IsSilent = true;
+            }
+
             if (IsSilent)
             {
                 continue;
@@ -129,7 +143,7 @@ internal sealed class FakeImapServer : IDisposable
         {
             "LOGIN" => [command.Contains(Password) ? $"{tag} OK done" : $"{tag} NO refused"],
             "CAPABILITY" => ["* CAPABILITY IMAP4rev1 AUTH=LOGIN LITERAL+ NAMESPACE SPECIAL-USE", $"{tag} OK done"],
-            "NAMESPACE" => [$"* NAMESPACE ((\"\" \"{Separator}\")) NIL NIL", $"{tag} OK done"],
+            "NAMESPACE" => [$"* NAMESPACE ((\"{NamespacePrefix}\" \"{Separator}\")) NIL NIL", $"{tag} OK done"],
             "LIST" => [.. List(words), $"{tag} OK done"],
             "STATUS" => Status(tag, words),
             "EXAMINE" or "SELECT" => Select(tag, words),
@@ -145,10 +159,23 @@ internal sealed class FakeImapServer : IDisposable
         // LIST [(選項)] 參考 樣式 [RETURN (...)]：只取參考和樣式
         var args = words.Skip(1).TakeWhile(w => w != "RETURN").Where(w => !w.StartsWith('(')).ToList();
         var pattern = args[0] + args[1];
+        if (pattern.Length == 0)
+        {
+            // LIST "" "" 是在問階層分隔字元
+            yield return $"* LIST (\\Noselect) \"{Separator}\" \"\"";
+            yield break;
+        }
+
         var wildcard = pattern[^1] is '*' or '%' ? pattern[^1] : (char?)null;
         var prefix = wildcard is null ? pattern : pattern[..^1];
 
-        foreach (var folder in Snapshot())
+        var folders = Snapshot();
+        if (ListsInReverse)
+        {
+            folders.Reverse();
+        }
+
+        foreach (var folder in folders)
         {
             var wire = Encode(folder.Name);
             var matches = wildcard switch
