@@ -379,4 +379,84 @@ public sealed class ImapMailServerTests : IDisposable
 
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(7), $"SignOut 花了 {watch.Elapsed}");
     }
+
+    [Fact]
+    public async Task Structures_PickPlainOverHtml_AndListOnlyRealAttachments()
+    {
+        var body = FakePart.Multi(
+            "MIXED",
+            FakePart.Multi("ALTERNATIVE", FakePart.Text("純文字"), FakePart.Text("<p>網頁</p>", "HTML")),
+            FakePart.File("APPLICATION", "PDF", "報表.pdf", 3000),
+            FakePart.File("IMAGE", "PNG", "logo.png", 100, disposition: "INLINE"));
+        _server.AddFolder("INBOX").Add(new FakeMail(1, Body: body), new FakeMail(2, Body: FakePart.Text("<p>只有網頁</p>", "HTML")), new FakeMail(3));
+        var client = await SignedInAsync();
+
+        var structures = await client.GetStructuresAsync("INBOX", [1, 2, 3, 99], Ct);
+
+        Assert.NotNull(structures);
+        Assert.Equal([1u, 2u, 3u], structures.Keys.Order());
+        Assert.Equal(new MailTextPart("1.1", false, "UTF-8", "BASE64", body.Children![0].Children![0].Wire.Length), structures[1].Text);
+        Assert.Equal([new MailAttachment("報表.pdf", 3000)], structures[1].Attachments);
+        Assert.Equal(("TEXT", true), (structures[2].Text!.Section, structures[2].Text!.IsHtml));
+        Assert.Empty(structures[2].Attachments);
+        Assert.Equal("TEXT", structures[3].Text!.Section);
+    }
+
+    [Theory]
+    [InlineData("BASE64", "UTF-8")]
+    [InlineData("QUOTED-PRINTABLE", "UTF-8")]
+    [InlineData("BASE64", "big5")]
+    public async Task FetchText_DecodesTheTransferEncodingAndCharset(string encoding, string charset)
+    {
+        const string text = "測試環境好了，可以看了\r\n第二行";
+        var part = FakePart.Text(text, charset: charset, encoding: encoding);
+        _server.AddFolder("INBOX").Add(new FakeMail(1, Body: part));
+        var client = await SignedInAsync();
+        var structure = (await client.GetStructuresAsync("INBOX", [1], Ct))![1];
+
+        var fetched = await client.FetchTextAsync("INBOX", 1, structure.Text!, 256 * 1024, Ct);
+
+        Assert.NotNull(fetched);
+        Assert.Equal(text, fetched.Text);
+        Assert.Equal(part.Wire.Length, fetched.Bytes);
+    }
+
+    // 只抓開頭，而且用 BODY.PEEK，不會把信標成已讀
+    [Fact]
+    public async Task FetchText_TakesOnlyTheStart_WithPeek()
+    {
+        var part = FakePart.Text(new string('字', 5000));
+        _server.AddFolder("INBOX").Add(new FakeMail(1, Body: part));
+        var client = await SignedInAsync();
+        var structure = (await client.GetStructuresAsync("INBOX", [1], Ct))![1];
+
+        var fetched = await client.FetchTextAsync("INBOX", 1, structure.Text!, 1000, Ct);
+
+        Assert.NotNull(fetched);
+        Assert.Equal(1000, fetched.Bytes);
+        Assert.StartsWith(new string('字', 200), fetched.Text);
+        Assert.True(structure.Text!.Octets > fetched.Bytes);
+        Assert.Contains(_server.Commands, c => c.Contains("BODY.PEEK[TEXT]<0.1000>"));
+        string[] forbidden = ["SELECT", "STORE", "COPY", "MOVE", "EXPUNGE", "BODY[TEXT]"];
+        Assert.All(_server.Commands, command => Assert.DoesNotContain(forbidden, word => command.Contains(word)));
+    }
+
+    [Fact]
+    public async Task FetchText_Refused_IsNull_AndStructuresOfAMissingFolder_AreNull()
+    {
+        _server.AddFolder("INBOX").Add(new FakeMail(1, BodyRefused: true));
+        var client = await SignedInAsync();
+        var structure = (await client.GetStructuresAsync("INBOX", [1], Ct))![1];
+
+        Assert.Null(await client.FetchTextAsync("INBOX", 1, structure.Text!, 1000, Ct));
+        Assert.Null(await client.GetStructuresAsync("不存在", [1], Ct));
+    }
+
+    [Fact]
+    public void Decode_UnknownCharset_IsUtf8_AndBrokenBytesBecomeReplacementCharacters()
+    {
+        var part = new MailTextPart("1", false, "x-不存在", "8bit", 4);
+
+        Assert.Equal("ok�", ImapMailServer.Decode([(byte)'o', (byte)'k', 0xE6, 0xB8], part));
+    }
 }

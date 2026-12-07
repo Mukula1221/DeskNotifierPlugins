@@ -16,7 +16,79 @@ internal sealed record FakeMail(
     DateTimeOffset? SentAt = null,
     DateTimeOffset? ReceivedAt = null,
     bool Seen = false,
-    bool Deleted = false);
+    bool Deleted = false,
+    FakePart? Body = null,
+    bool BodyRefused = false);
+
+/// <summary>
+/// 信的一個段落。<see cref="Wire"/> 是編碼後、主機傳出去的樣子，只能有 ASCII。
+/// 有 <see cref="Children"/> 的是 multipart，<see cref="Subtype"/> 是 MIXED 或 ALTERNATIVE。
+/// </summary>
+internal sealed record FakePart(
+    string Type, string Subtype, string Wire = "", string Encoding = "7BIT", string? Charset = null,
+    string? Disposition = null, string? FileName = null, IReadOnlyList<FakePart>? Children = null)
+{
+    public static FakePart Text(string text, string subtype = "PLAIN", string charset = "UTF-8", string encoding = "BASE64")
+    {
+        var bytes = System.Text.Encoding.GetEncoding(charset).GetBytes(text);
+        var wire = encoding switch
+        {
+            "BASE64" => Convert.ToBase64String(bytes, Base64FormattingOptions.InsertLineBreaks),
+            "QUOTED-PRINTABLE" => QuotedPrintable(bytes),
+            _ => System.Text.Encoding.ASCII.GetString(bytes),
+        };
+        return new FakePart("TEXT", subtype, wire, encoding, charset);
+    }
+
+    public static FakePart File(string type, string subtype, string name, int size, string disposition = "ATTACHMENT") =>
+        new(type, subtype, Convert.ToBase64String(new byte[size]), "BASE64", Disposition: disposition, FileName: name);
+
+    public static FakePart Multi(string subtype, params FakePart[] children) => new("MULTIPART", subtype, Children: children);
+
+    public string Structure()
+    {
+        if (Children is not null) return $"({string.Concat(Children.Select(c => c.Structure()))} \"{Subtype}\")";
+
+        var parameters = Charset is not null ? $"(\"CHARSET\" \"{Charset}\")" : FileName is not null ? $"(\"NAME\" \"{EncodedName}\")" : "NIL";
+        var lines = Type == "TEXT" ? $" {Wire.Split('\n').Length}" : "";
+        var disposition = Disposition is null ? "NIL" : $"(\"{Disposition}\" (\"FILENAME\" \"{EncodedName}\"))";
+        return $"(\"{Type}\" \"{Subtype}\" {parameters} NIL NIL \"{Encoding}\" {Wire.Length}{lines} NIL {disposition} NIL NIL)";
+    }
+
+    // 主機只能送 ASCII，中文檔名用 RFC 2047 的寫法
+    private string EncodedName => FileName is null ? "" : $"=?UTF-8?B?{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(FileName))}?=";
+
+    // 段落編號：最外層只有一個段落時是 1 或 TEXT，multipart 是 1、2、1.2 這種
+    public FakePart? Find(string section)
+    {
+        if (Children is null) return section is "1" or "TEXT" ? this : null;
+        var dot = section.IndexOf('.');
+        var index = int.Parse(dot < 0 ? section : section[..dot], CultureInfo.InvariantCulture) - 1;
+        if (index < 0 || index >= Children.Count) return null;
+        var child = Children[index];
+        return dot < 0 ? child : child.Find(section[(dot + 1)..]);
+    }
+
+    private static string QuotedPrintable(byte[] bytes)
+    {
+        var text = new StringBuilder();
+        var column = 0;
+        foreach (var b in bytes)
+        {
+            var piece = b is >= 33 and <= 126 and not (byte)'=' ? ((char)b).ToString() : $"={b:X2}";
+            if (column + piece.Length > 75)
+            {
+                text.Append("=\r\n");
+                column = 0;
+            }
+
+            text.Append(piece);
+            column += piece.Length;
+        }
+
+        return text.ToString();
+    }
+}
 
 internal sealed class FakeFolder(string name, string[] attributes)
 {
@@ -163,6 +235,7 @@ internal sealed class FakeImapServer : IDisposable
             "EXAMINE" or "SELECT" => Select(tag, words),
             "CLOSE" => [$"{tag} OK done"],
             "UID" when words[1] == "FETCH" && _selected is { FetchRefused: true } => [$"{tag} NO fetch refused"],
+            "UID" when words[1] == "FETCH" && BodySection(words) is { } section => FetchBody(tag, words, section),
             "UID" when words[1] == "FETCH" =>[.. Fetch(words), $"{tag} OK done"],
             "LOGOUT" => ["* BYE closing", $"{tag} OK done"],
             _ => [$"{tag} OK done"],
@@ -265,6 +338,33 @@ internal sealed class FakeImapServer : IDisposable
         }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex PeekPattern = new(@"BODY\.PEEK\[([^\]]*)\]<(\d+)\.(\d+)>");
+
+    private static System.Text.RegularExpressions.Match? BodySection(List<string> words)
+    {
+        var match = PeekPattern.Match(string.Join(' ', words.Skip(3)));
+        return match.Success ? match : null;
+    }
+
+    // 只回 ASCII，literal 的長度就是字數
+    private string[] FetchBody(string tag, List<string> words, System.Text.RegularExpressions.Match section)
+    {
+        var uid = uint.Parse(words[2], CultureInfo.InvariantCulture);
+        var mails = _selected?.Mails.OrderBy(m => m.Uid).ToList() ?? [];
+        var index = mails.FindIndex(m => m.Uid == uid);
+        if (index < 0) return [$"{tag} OK done"];
+        if (mails[index].BodyRefused) return [$"{tag} NO body refused"];
+
+        var part = (mails[index].Body ?? DefaultBody).Find(section.Groups[1].Value);
+        var wire = part?.Wire ?? "";
+        var offset = Math.Min(int.Parse(section.Groups[2].Value, CultureInfo.InvariantCulture), wire.Length);
+        var count = Math.Min(int.Parse(section.Groups[3].Value, CultureInfo.InvariantCulture), wire.Length - offset);
+        var piece = wire.Substring(offset, count);
+        return [$"* {index + 1} FETCH (UID {uid} BODY[{section.Groups[1].Value}]<{offset}> {{{piece.Length}}}", piece + ")", $"{tag} OK done"];
+    }
+
+    private static readonly FakePart DefaultBody = FakePart.Text("hello", encoding: "7BIT");
+
     private static string FetchItems(FakeMail mail, string requested)
     {
         var items = new List<string> { $"UID {mail.Uid}" };
@@ -288,6 +388,11 @@ internal sealed class FakeImapServer : IDisposable
             }
 
             items.Add($"FLAGS ({string.Join(' ', flags)})");
+        }
+
+        if (requested.Contains("BODYSTRUCTURE"))
+        {
+            items.Add($"BODYSTRUCTURE {(mail.Body ?? DefaultBody).Structure()}");
         }
 
         if (requested.Contains("ENVELOPE"))

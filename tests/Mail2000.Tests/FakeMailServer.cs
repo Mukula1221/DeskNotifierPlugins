@@ -12,6 +12,7 @@ internal sealed class FakeMailbox
     private readonly List<FakeFolder> _folders = [];
     private readonly List<string> _calls = [];
     private readonly List<FakeMailServer> _connections = [];
+    private readonly Dictionary<(string Folder, uint Uid), FakeBody> _bodies = [];
 
     private sealed class FakeFolder(string fullName, FolderRole role, bool canOpen, uint validity)
     {
@@ -159,6 +160,42 @@ internal sealed class FakeMailbox
         lock (_gate) return [.. Openable(folder).Mails.Where(m => m.Uid >= fromUid).OrderBy(m => m.Uid).TakeLast(limit)];
     }
 
+    /// <summary>放一封信的內文。沒放的信是只有一行「內文」的純文字。</summary>
+    public void SetBody(string folder, uint uid, string? text, bool isHtml = false, IReadOnlyList<MailAttachment>? attachments = null, bool isUnreadable = false)
+    {
+        lock (_gate) _bodies[(folder, uid)] = new FakeBody(text, isHtml, attachments ?? [], isUnreadable);
+    }
+
+    internal IReadOnlyDictionary<uint, MailStructure>? GetStructures(string folder, IReadOnlyCollection<uint> uids)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { IsBroken: false } target) return null;
+            return target.Mails.Where(m => uids.Contains(m.Uid)).ToDictionary(m => m.Uid, m =>
+            {
+                var body = BodyOf(folder, m.Uid);
+                var part = body.Text is null ? null : new MailTextPart("1", body.IsHtml, "utf-8", null, System.Text.Encoding.UTF8.GetByteCount(body.Text));
+                return new MailStructure(part, body.Attachments);
+            });
+        }
+    }
+
+    internal FetchedText? FetchText(string folder, uint uid, int maxBytes)
+    {
+        lock (_gate)
+        {
+            var body = BodyOf(folder, uid);
+            if (body.IsUnreadable || body.Text is null) return null;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body.Text);
+            var length = Math.Min(bytes.Length, maxBytes);
+            return new FetchedText(System.Text.Encoding.UTF8.GetString(bytes, 0, length), length);
+        }
+    }
+
+    private FakeBody BodyOf(string folder, uint uid) => _bodies.TryGetValue((folder, uid), out var body) ? body : new FakeBody("內文", false, [], false);
+
+    private sealed record FakeBody(string? Text, bool IsHtml, IReadOnlyList<MailAttachment> Attachments, bool IsUnreadable);
+
     internal FolderStates? GetStates(string folder, IReadOnlyCollection<uint> uids)
     {
         lock (_gate)
@@ -219,6 +256,18 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
     {
         await EnterAsync("GetStates", $"{folder} {string.Join(",", uids)}", ct);
         return mailbox.GetStates(folder, uids);
+    }
+
+    public async Task<IReadOnlyDictionary<uint, MailStructure>?> GetStructuresAsync(string folder, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        await EnterAsync("GetStructures", $"{folder} {string.Join(",", uids)}", ct);
+        return mailbox.GetStructures(folder, uids);
+    }
+
+    public async Task<FetchedText?> FetchTextAsync(string folder, uint uid, MailTextPart part, int maxBytes, CancellationToken ct)
+    {
+        await EnterAsync("FetchText", $"{folder} {uid} {maxBytes}", ct);
+        return mailbox.FetchText(folder, uid, maxBytes);
     }
 
     public Task SignOutAsync(CancellationToken ct)

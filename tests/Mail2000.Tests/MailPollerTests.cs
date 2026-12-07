@@ -417,5 +417,176 @@ public class MailPollerTests
         }
     }
 
+
+    [Fact]
+    public async Task NotifiedMail_CarriesItsText_AndAttachments()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, "測試環境好了\n請看 https://docs.example.com/guide", attachments: [new MailAttachment("報表.xlsx", 2048)]);
+
+        var content = Assert.Single((await PollAsync(checkpoint)).Items).Content;
+
+        Assert.NotNull(content);
+        Assert.Equal("測試環境好了\n請看 https://docs.example.com/guide", content.Text);
+        Assert.Equal(ContentFormat.PlainText, content.Format);
+        Assert.Equal([new ContentAttachment("報表.xlsx", 2048)], content.Attachments);
+        Assert.False(content.IsTruncated);
+        Assert.Contains(_mailbox.Calls, c => StripConnection(c) == $"FetchText INBOX {uid} {MailContent.NormalBytes}");
+    }
+
+    // 系統通知和清單還是只有主旨，內文只在閱讀畫面
+    [Fact]
+    public async Task NotifiedMail_BodyIsStillTheSubject()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("INBOX", Now, subject: "測試環境好了");
+
+        var item = Assert.Single((await PollAsync(checkpoint)).Items);
+
+        Assert.Equal("測試環境好了", item.Body);
+        Assert.Equal("內文", item.Content!.Text);
+    }
+
+    [Fact]
+    public async Task HtmlMail_BecomesText_WithoutScriptsOrImages()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, """
+            <html><head><style>p { color: red }</style><script>alert('x')</script></head>
+            <body><p>測試環境<b>好了</b></p><p><a href="https://docs.example.com/guide">說明</a></p>
+            <img src="https://tracker.example/p.gif" alt="公司標誌"><div hidden>看不到</div></body></html>
+            """, isHtml: true);
+
+        var text = Assert.Single((await PollAsync(checkpoint)).Items).Content!.Text;
+
+        Assert.Contains("測試環境好了", text);
+        Assert.Contains("說明 (https://docs.example.com/guide)", text);
+        Assert.Contains("公司標誌", text);
+        Assert.DoesNotContain("tracker.example", text);
+        Assert.DoesNotContain("alert", text);
+        Assert.DoesNotContain("color", text);
+        Assert.DoesNotContain("看不到", text);
+    }
+
+    [Fact]
+    public async Task HtmlThatCannotBeConverted_HasNoContent_AndTheLogSaysHowMany()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now, subject: "很深的信");
+        _mailbox.SetBody("INBOX", uid, string.Concat(Enumerable.Repeat("<div>", 5000)) + "裡面", isHtml: true);
+        _mailbox.Deliver("INBOX", Now);
+
+        var items = (await PollAsync(checkpoint)).Items;
+
+        Assert.Null(items[0].Content);
+        Assert.NotNull(items[1].Content);
+        Assert.Contains("1 封信的內文轉不出來", _log);
+        Assert.All(_log, line => Assert.DoesNotContain("很深的信", line));
+    }
+
+    [Fact]
+    public async Task UnreadableBody_HasNoContent_OthersAreFine()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, "讀不到", isUnreadable: true);
+        _mailbox.Deliver("INBOX", Now);
+
+        var items = (await PollAsync(checkpoint)).Items;
+
+        Assert.Null(items[0].Content);
+        Assert.Equal("內文", items[1].Content!.Text);
+        Assert.Contains("1 封信的內文讀不到", _log);
+    }
+
+    [Fact]
+    public async Task MailWithoutTextOrAttachments_HasNoContent()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, null);
+
+        Assert.Null(Assert.Single((await PollAsync(checkpoint)).Items).Content);
+        Assert.DoesNotContain(_mailbox.Calls, c => c.Contains("FetchText"));
+    }
+
+    [Fact]
+    public async Task LongMail_IsTruncated()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, new string('a', MailContent.NormalBytes + 1));
+
+        var content = Assert.Single((await PollAsync(checkpoint)).Items).Content!;
+
+        Assert.True(content.IsTruncated);
+        Assert.Equal(MailContent.NormalBytes, content.Text.Length);
+    }
+
+    // 被規則擋掉的信（這裡是已讀的）不抓內文
+    [Fact]
+    public async Task SkippedMail_IsNotFetched()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var read = _mailbox.Deliver("INBOX", Now, isSeen: true);
+        var unread = _mailbox.Deliver("INBOX", Now);
+
+        await PollAsync(checkpoint);
+
+        Assert.Contains(_mailbox.Calls, c => StripConnection(c) == $"GetStructures INBOX {unread}");
+        Assert.DoesNotContain(_mailbox.Calls, c => c.Contains("FetchText") && c.Contains($" {read} "));
+    }
+
+    [Fact]
+    public async Task MoreThan20Mails_EachGetsOnly32KB()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        for (var i = 0; i < MailContent.ManyMails + 1; i++) _mailbox.Deliver("INBOX", Now);
+
+        var result = await PollAsync(checkpoint);
+
+        Assert.Equal(MailContent.ManyMails + 1, result.Items.Count);
+        var fetches = _mailbox.Calls.Where(c => c.Contains("FetchText")).ToList();
+        Assert.Equal(MailContent.ManyMails + 1, fetches.Count);
+        Assert.All(fetches, c => Assert.EndsWith($" {MailContent.CatchUpBytes}", c));
+    }
+
+    [Fact]
+    public async Task OverTheRoundLimit_LaterMailsHaveNoContent()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        for (var i = 0; i < 3; i++) _mailbox.Deliver("INBOX", Now.AddSeconds(i));
+
+        // 每封的內文「內文」是 6 bytes。還剩一封的上限才抓，所以第三封時 12 + 上限 已經超過
+        var poller = new MailPoller(_mailbox.Connect(), new MailSettings(Account, [], Open), _time, _log.Add)
+        {
+            MaxRoundBytes = MailContent.NormalBytes + 11,
+        };
+        var items = (await poller.PollAsync(checkpoint, CancellationToken.None)).Items;
+
+        Assert.NotNull(items[0].Content);
+        Assert.NotNull(items[1].Content);
+        Assert.Null(items[2].Content);
+        Assert.Equal(2, _mailbox.Calls.Count(c => c.Contains("FetchText")));
+    }
+
+    [Fact]
+    public async Task MailsInTwoFolders_AskEachFolderOnce()
+    {
+        _mailbox.AddFolder("專案");
+        var checkpoint = await PollAndWaitAsync(null);
+        _mailbox.Deliver("INBOX", Now);
+        _mailbox.Deliver("INBOX", Now);
+        _mailbox.Deliver("專案", Now);
+
+        var items = (await PollAsync(checkpoint)).Items;
+
+        Assert.All(items, item => Assert.NotNull(item.Content));
+        Assert.Equal(1, _mailbox.Calls.Count(c => StripConnection(c).StartsWith("GetStructures INBOX ")));
+        Assert.Equal(1, _mailbox.Calls.Count(c => StripConnection(c).StartsWith("GetStructures 專案 ")));
+    }
+
     private static string StripConnection(string call) => call[(call.IndexOf(' ') + 1)..];
 }

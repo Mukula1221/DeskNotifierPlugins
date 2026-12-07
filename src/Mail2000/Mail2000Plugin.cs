@@ -26,7 +26,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "mail2000", "Mail2000", "收件夾和你自己建的資料夾有新信時跳通知。",
-        new Version(0, 2, 0), new Version(0, 2, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
+        new Version(0, 3, 0), new Version(0, 3, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =

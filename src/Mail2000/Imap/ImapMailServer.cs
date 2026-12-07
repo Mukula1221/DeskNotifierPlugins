@@ -1,7 +1,11 @@
 using System.Net.Security;
+using System.Text;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Security;
+using MimeKit;
+using MimeKit.IO.Filters;
+using MimeKit.Utils;
 
 namespace DeskNotifier.Plugins.Mail2000.Imap;
 
@@ -13,6 +17,9 @@ internal sealed class ImapMailServer : IMailServer
 
     private readonly ImapClient _client = new() { Timeout = 30_000 };
     private readonly int _port;
+
+    // big5 這類舊的編碼，.NET 預設不認得
+    static ImapMailServer() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
     public ImapMailServer() : this(993, null)
     {
@@ -184,6 +191,88 @@ internal sealed class ImapMailServer : IMailServer
         }
 
         return new FolderStates(target.UidValidity, states);
+    }
+
+    public async Task<IReadOnlyDictionary<uint, MailStructure>?> GetStructuresAsync(
+        string folder, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        var result = new Dictionary<uint, MailStructure>();
+        if (uids.Count == 0) return result;
+
+        try
+        {
+            var target = await OpenReadOnlyAsync(folder, ct);
+            var ids = uids.Distinct().Order().Select(uid => new UniqueId(uid)).ToList();
+            foreach (var summary in await target.FetchAsync(ids, MessageSummaryItems.UniqueId | MessageSummaryItems.BodyStructure, ct))
+            {
+                result[summary.UniqueId.Id] = ToStructure(summary);
+            }
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return null;
+        }
+
+        return result;
+    }
+
+    public async Task<FetchedText?> FetchTextAsync(string folder, uint uid, MailTextPart part, int maxBytes, CancellationToken ct)
+    {
+        byte[] raw;
+        try
+        {
+            var target = await _client.GetFolderAsync(folder, ct);
+            if (!target.IsOpen) await target.OpenAsync(FolderAccess.ReadOnly, ct);
+
+            // MailKit 用 BODY.PEEK 抓，不會把信標成已讀
+            await using var stream = await target.GetStreamAsync(new UniqueId(uid), part.Section, 0, maxBytes, ct);
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy, ct);
+            raw = copy.ToArray();
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return null;
+        }
+
+        return new FetchedText(Decode(raw, part), raw.Length);
+    }
+
+    // 只抓了開頭，最後一個字可能被切一半，會變成 U+FFFD
+    internal static string Decode(byte[] raw, MailTextPart part)
+    {
+        var encoding = MimeUtils.TryParse(part.TransferEncoding ?? "", out ContentEncoding parsed) ? parsed : ContentEncoding.Unspecified;
+        var decoded = DecoderFilter.Create(encoding).Flush(raw, 0, raw.Length, out var start, out var length);
+        return CharsetOf(part.Charset).GetString(decoded, start, length);
+    }
+
+    // 看不懂的 charset 當成 UTF-8
+    private static Encoding CharsetOf(string? charset)
+    {
+        if (string.IsNullOrWhiteSpace(charset)) return Encoding.UTF8;
+        try
+        {
+            return Encoding.GetEncoding(charset.Trim(), EncoderFallback.ReplacementFallback, new DecoderReplacementFallback("\uFFFD"));
+        }
+        catch (ArgumentException)
+        {
+            return Encoding.UTF8;
+        }
+    }
+
+    private static MailStructure ToStructure(IMessageSummary summary)
+    {
+        var text = (BodyPartBasic?)summary.TextBody ?? summary.HtmlBody;
+        var part = text is null
+            ? null
+            : new MailTextPart(
+                text.PartSpecifier.Length == 0 ? "TEXT" : text.PartSpecifier, summary.TextBody is null, text.ContentType.Charset,
+                text.ContentTransferEncoding, text.Octets);
+
+        var attachments = summary.Attachments.Select(a => new MailAttachment(
+            a.FileName ?? a.ContentType.Name ?? "",
+            string.Equals(a.ContentTransferEncoding, "base64", StringComparison.OrdinalIgnoreCase) ? a.Octets * 3 / 4 : a.Octets));
+        return new MailStructure(part, [.. attachments]);
     }
 
     public async Task SignOutAsync(CancellationToken ct)

@@ -14,6 +14,9 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     /// <summary>這一輪的第一個指令（列資料夾）成功了沒有。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
     public bool HasListedFolders { get; private set; }
 
+    /// <summary>一輪的內文合計最多抓幾個 bytes。測試才改。</summary>
+    internal long MaxRoundBytes { get; init; } = MailContent.MaxRoundBytes;
+
     public async Task<PollResult> PollAsync(string? checkpoint, CancellationToken ct)
     {
         var all = await server.ListFoldersAsync(ct);
@@ -122,7 +125,11 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         }
 
         var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
-        var sorted = found.OrderBy(f => f.ReceivedAt).ToList();
+        var contents = await LoadContentsAsync([.. found.Select(f => f.Tracked)], ct);
+        var sorted = found
+            .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = f.Item with { Content = content } } : f)
+            .OrderBy(f => f.ReceivedAt)
+            .ToList();
 
         var result = new Checkpoint(
             now,
@@ -130,6 +137,54 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             [.. kept, .. sorted.Select(f => f.Tracked)],
             [.. previous.RecentMessageIdHashes, .. sorted.Select(f => f.Hash).OfType<string>()]);
         return new PollResult(result.Serialize(), [.. sorted.Select(f => f.Item)]) { ReadElsewhere = readElsewhere, DeletedElsewhere = deletedElsewhere };
+    }
+
+    // 只抓要跳的信。抓不到或轉不出來的那一封不帶內文，其他照常
+    private async Task<Dictionary<string, MessageContent>> LoadContentsAsync(IReadOnlyList<TrackedMail> mails, CancellationToken ct)
+    {
+        var contents = new Dictionary<string, MessageContent>();
+        var maxBytes = mails.Count <= MailContent.ManyMails ? MailContent.NormalBytes : MailContent.CatchUpBytes;
+        var (used, unreadable, unconvertible) = (0L, 0, 0);
+        foreach (var group in mails.GroupBy(m => m.Folder))
+        {
+            var structures = await server.GetStructuresAsync(group.Key, [.. group.Select(m => m.Uid)], ct);
+            foreach (var mail in group)
+            {
+                if (structures is null || !structures.TryGetValue(mail.Uid, out var structure))
+                {
+                    unreadable++;
+                    continue;
+                }
+
+                FetchedText? text = null;
+                if (structure.Text is { } part)
+                {
+                    // 抓之前不知道多大，用每封的上限算，合計才不會超過
+                    if (used + maxBytes > MaxRoundBytes) continue;
+                    text = await server.FetchTextAsync(mail.Folder, mail.Uid, part, maxBytes, ct);
+                    if (text is null)
+                    {
+                        unreadable++;
+                        continue;
+                    }
+
+                    used += text.Bytes;
+                }
+
+                try
+                {
+                    if (MailContent.Create(structure, text) is { } content) contents[mail.Id] = content;
+                }
+                catch (FormatException)
+                {
+                    unconvertible++;
+                }
+            }
+        }
+
+        if (unreadable > 0) log($"{unreadable} 封信的內文讀不到");
+        if (unconvertible > 0) log($"{unconvertible} 封信的內文轉不出來");
+        return contents;
     }
 
     // 自建資料夾打不開回傳 null，收件夾打不開就整輪失敗
