@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DeskNotifier.Plugins.Mail2000.Imap;
 using DeskNotifier.Plugins.Mail2000.Rules;
 
@@ -36,6 +37,10 @@ public class CheckpointTests
     [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{"INBOX":{"validity":"x","next":1}},"unread":[],"recent":[]}""")]
     [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[{"folder":1}],"recent":[]}""")]
     [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":[1,2]}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[{"folder":"\ud800","validity":1,"uid":2}],"recent":[]}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":["\ud800"]}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{"\ud800":{"validity":1,"next":2}},"unread":[],"recent":[]}""")]
+    [InlineData("""{"v":1,"last":"\ud800","folders":{},"unread":[],"recent":[]}""")]
     public void WrongShapes_AreNull(string text) => Assert.Null(Checkpoint.Parse(text));
 
     [Fact] public void KeepsOnlyTheNewestUnreadAndRecent()
@@ -56,16 +61,41 @@ public class CheckpointTests
 
     [Fact] public void ContainsNoSubjectOrSender()
     {
-        var mail = new MailSummary(5, "m@example.com", "王小明", "wang@example.com", "測試環境好了", null, At, false, false);
+        // 序列化會把中文轉成 \uXXXX，原文檢查抓不到，所以同時放 ASCII 的值，並逐一檢查解開跳脫後的字串
+        var secrets = new[] { "測試環境好了", "王小明", "Quarterly Report Subject", "Wang Xiaoming", "wang@example.com", "m@example.com" };
         var cp = new Checkpoint(
-            At, new Dictionary<string, FolderPosition> { ["INBOX"] = new(1, 6) }, [new TrackedMail("INBOX", 1, mail.Uid)],
-            [MailRules.HashMessageId(mail.MessageId)!]);
+            At, new Dictionary<string, FolderPosition> { ["INBOX"] = new(1, 6) }, [new TrackedMail("INBOX", 1, 5)],
+            [MailRules.HashMessageId("m@example.com")!]);
 
         var text = cp.Serialize();
 
-        Assert.DoesNotContain("測試環境好了", text);
-        Assert.DoesNotContain("王小明", text);
-        Assert.DoesNotContain("wang@example.com", text);
-        Assert.DoesNotContain("m@example.com", text);
+        using var doc = JsonDocument.Parse(text);
+        var strings = new List<string>();
+        Collect(doc.RootElement, strings);
+        foreach (var secret in secrets)
+        {
+            Assert.DoesNotContain(secret, text);
+            Assert.DoesNotContain(strings, s => s.Contains(secret, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private static void Collect(JsonElement element, List<string> strings)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                strings.Add(element.GetString()!);
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray()) Collect(item, strings);
+                break;
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                {
+                    strings.Add(property.Name);
+                    Collect(property.Value, strings);
+                }
+                break;
+        }
     }
 }

@@ -75,8 +75,9 @@ internal sealed record Checkpoint(
 
             return new Checkpoint(last, folders, unread, recent);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            // 字串裡有單獨的 surrogate 跳脫（例如 \ud800）時，JsonDocument.Parse 不會擋，GetString 和 Name 才丟 InvalidOperationException
             return null;
         }
     }
