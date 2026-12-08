@@ -15,11 +15,23 @@ internal sealed class ImapMailServer : IMailServer
         MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.InternalDate
         | MessageSummaryItems.Flags;
 
+    // ENVELOPE 裡沒標明編碼的中文，MailKit 解不開 UTF-8 就當成 iso-8859-1，所以另外抓原始的標頭自己解
+    private static readonly HeaderSet RawHeaders = new([HeaderId.Subject, HeaderId.From]);
+
+    // 沒標明編碼的主旨、寄件者和內文：先試 UTF-8，不行再用 big5。台灣的舊郵件系統常直接放 big5
+    private static readonly Encoding Big5;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+
     private readonly ImapClient _client = new() { Timeout = 30_000 };
     private readonly int _port;
 
-    // big5 這類舊的編碼，.NET 預設不認得
-    static ImapMailServer() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    // big5 這類舊的編碼，.NET 預設不認得，要先登記才拿得到
+    static ImapMailServer()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Big5 = Encoding.GetEncoding("big5");
+    }
 
     public ImapMailServer() : this(993, null)
     {
@@ -139,7 +151,7 @@ internal sealed class ImapMailServer : IMailServer
         try
         {
             summaries = await target.FetchAsync(
-                new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), SummaryItems, ct);
+                new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), new FetchRequest(SummaryItems) { Headers = RawHeaders }, ct);
         }
         catch (Exception error) when (IsFolderProblem(error))
         {
@@ -243,13 +255,42 @@ internal sealed class ImapMailServer : IMailServer
     {
         var encoding = MimeUtils.TryParse(part.TransferEncoding ?? "", out ContentEncoding parsed) ? parsed : ContentEncoding.Unspecified;
         var decoded = DecoderFilter.Create(encoding).Flush(raw, 0, raw.Length, out var start, out var length);
+        if (string.IsNullOrWhiteSpace(part.Charset))
+        {
+            // 沒標明編碼：UTF-8 解得開就是 UTF-8，不然當成 big5
+            return (IsUtf8(decoded, start, length) ? Encoding.UTF8 : Big5).GetString(decoded, start, length);
+        }
+
         return CharsetOf(part.Charset).GetString(decoded, start, length);
     }
 
-    // 看不懂的 charset 當成 UTF-8
-    private static Encoding CharsetOf(string? charset)
+    // 只抓了開頭時，最後一個字可能被切一半，不能因為這樣就判定不是 UTF-8，所以結尾那半個字不看
+    private static bool IsUtf8(byte[] bytes, int start, int length)
     {
-        if (string.IsNullOrWhiteSpace(charset)) return Encoding.UTF8;
+        var end = start + length;
+        var cut = end;
+        for (var i = end - 1; i >= Math.Max(start, end - 3); i--)
+        {
+            if ((bytes[i] & 0xC0) == 0x80) continue;
+            var size = bytes[i] >= 0xF0 ? 4 : bytes[i] >= 0xE0 ? 3 : bytes[i] >= 0xC0 ? 2 : 1;
+            if (end - i < size) cut = i;
+            break;
+        }
+
+        try
+        {
+            StrictUtf8.GetCharCount(bytes, start, cut - start);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    // 看不懂的 charset 當成 UTF-8
+    private static Encoding CharsetOf(string charset)
+    {
         try
         {
             return Encoding.GetEncoding(charset.Trim(), EncoderFallback.ReplacementFallback, new DecoderReplacementFallback("\uFFFD"));
@@ -345,11 +386,24 @@ internal sealed class ImapMailServer : IMailServer
     private static MailSummary ToSummary(IMessageSummary summary)
     {
         var envelope = summary.Envelope;
-        var from = envelope?.From.Mailboxes.FirstOrDefault();
+        var from = RawFrom(summary.Headers) ?? envelope?.From.Mailboxes.FirstOrDefault();
+        var subject = summary.Headers?.FirstOrDefault(h => h.Id == HeaderId.Subject) is { } header
+            ? header.GetValue(Big5).Trim()
+            : envelope?.Subject;
         var state = ToState(summary);
         return new MailSummary(
-            summary.UniqueId.Id, envelope?.MessageId, from?.Name, from?.Address, envelope?.Subject,
+            summary.UniqueId.Id, envelope?.MessageId, from?.Name, from?.Address, subject,
             envelope?.Date, summary.InternalDate ?? envelope?.Date ?? DateTimeOffset.UtcNow,
             state.IsSeen, state.IsDeleted);
+    }
+
+    // 主機沒回標頭、或寄件者寫壞了解析不了，交給呼叫端改用 ENVELOPE 的
+    // big5 的第二個 byte 可能是英文字母，交給 MimeKit 一個字一個字解會切壞，所以整串先解成文字再解析
+    private static MailboxAddress? RawFrom(HeaderList? headers)
+    {
+        if (headers?.FirstOrDefault(h => h.Id == HeaderId.From) is not { } from) return null;
+        var raw = from.RawValue;
+        var text = (IsUtf8(raw, 0, raw.Length) ? Encoding.UTF8 : Big5).GetString(raw);
+        return InternetAddressList.TryParse(text, out var list) ? list.Mailboxes.FirstOrDefault() : null;
     }
 }

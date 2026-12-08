@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using DeskNotifier.Plugins.Mail2000.Imap;
 using DeskNotifier.PluginSdk;
 using MailKit.Security;
@@ -110,6 +111,34 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.Empty(mails);
         // 要真的送出「100:*」，假主機才會回傳 UID 99，上面的 Empty 才證明有濾掉
         Assert.Contains(_server.Commands, c => c.StartsWith("UID FETCH 100:* ", StringComparison.Ordinal));
+    }
+
+    // 公司公告信的主旨直接放 big5 的 byte，沒有用 =?big5?B?...?= 標明。MailKit 會當成 iso-8859-1，變成「¡iMIS¤½§i¡j」
+    [Fact]
+    public async Task FetchNew_ReadsUndeclaredBig5SubjectAndSenderName()
+    {
+        _server.AddFolder("INBOX").Add(new FakeMail(1, Subject: "【MIS公告】Vitals ESP 停機通知", FromName: "資訊處", HeaderCharset: "big5"));
+        var client = await SignedInAsync();
+
+        var mail = Assert.Single(await client.FetchNewAsync("INBOX", 1, 10, Ct));
+
+        Assert.Equal("【MIS公告】Vitals ESP 停機通知", mail.Subject);
+        Assert.Equal("資訊處", mail.FromName);
+        Assert.Equal("amy@example.com", mail.FromAddress);
+    }
+
+    [Fact]
+    public async Task FetchNew_KeepsUtf8AndEncodedWordHeaders()
+    {
+        _server.AddFolder("INBOX").Add(
+            new FakeMail(1, Subject: "測試環境好了", FromName: "王小明", HeaderCharset: "UTF-8"),
+            new FakeMail(2, Subject: "=?UTF-8?B?" + Convert.ToBase64String(Encoding.UTF8.GetBytes("café 菜單")) + "?=", FromName: "Amy"));
+        var client = await SignedInAsync();
+
+        var mails = await client.FetchNewAsync("INBOX", 1, 10, Ct);
+
+        Assert.Equal(["測試環境好了", "café 菜單"], mails.Select(m => m.Subject));
+        Assert.Equal(["王小明", "Amy"], mails.Select(m => m.FromName));
     }
 
     [Fact]
@@ -264,7 +293,9 @@ public sealed class ImapMailServerTests : IDisposable
         await client.GetStatesAsync("不存在", [1], Ct);
 
         Assert.Contains(_server.Commands, c => c.StartsWith("EXAMINE"));
-        string[] forbidden = ["SELECT", "STORE", "COPY", "MOVE", "EXPUNGE", "BODY[", "BODY.PEEK["];
+        // 抓主旨和寄件者的原始標頭要用 BODY.PEEK，不帶 PEEK 的 BODY[ 會把信標成已讀
+        Assert.Contains(_server.Commands, c => c.Contains("BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]"));
+        string[] forbidden = ["SELECT", "STORE", "COPY", "MOVE", "EXPUNGE", "BODY["];
         Assert.All(_server.Commands, command => Assert.DoesNotContain(forbidden, word => command.Contains(word)));
     }
 
@@ -419,6 +450,20 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.NotNull(fetched);
         Assert.Equal(text, fetched.Text);
         Assert.Equal(part.Wire.Length, fetched.Bytes);
+    }
+
+    [Theory]
+    [InlineData("big5")]
+    [InlineData("UTF-8")]
+    public void Decode_TextWithoutCharset_TriesUtf8ThenBig5(string actual)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        const string text = "各位同仁好，Vitals ESP 將停機維護";
+        var raw = Encoding.ASCII.GetBytes(Convert.ToBase64String(Encoding.GetEncoding(actual).GetBytes(text)));
+
+        var decoded = ImapMailServer.Decode(raw, new MailTextPart("1", false, null, "BASE64", raw.Length));
+
+        Assert.Equal(text, decoded);
     }
 
     // 只抓開頭，而且用 BODY.PEEK，不會把信標成已讀

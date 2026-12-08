@@ -18,7 +18,8 @@ internal sealed record FakeMail(
     bool Seen = false,
     bool Deleted = false,
     FakePart? Body = null,
-    bool BodyRefused = false);
+    bool BodyRefused = false,
+    string? HeaderCharset = null);
 
 /// <summary>
 /// 信的一個段落。<see cref="Wire"/> 是編碼後、主機傳出去的樣子，只能有 ASCII。
@@ -184,7 +185,8 @@ internal sealed class FakeImapServer : IDisposable
         await using var tls = new SslStream(tcp.GetStream());
         await tls.AuthenticateAsServerAsync(TestCertificate.Create());
         using var reader = new StreamReader(tls, Encoding.ASCII);
-        await using var writer = new StreamWriter(tls, Encoding.ASCII) { NewLine = "\r\n", AutoFlush = true };
+        // Latin1 一個字對一個 byte，才送得出 HeaderCharset 的原始 byte
+        await using var writer = new StreamWriter(tls, Encoding.Latin1) { NewLine = "\r\n", AutoFlush = true };
 
         await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1 AUTH=LOGIN LITERAL+ NAMESPACE SPECIAL-USE] ready");
         while (await reader.ReadLineAsync() is { } line)
@@ -395,17 +397,34 @@ internal sealed class FakeImapServer : IDisposable
             items.Add($"BODYSTRUCTURE {(mail.Body ?? DefaultBody).Structure()}");
         }
 
+        var (subject, fromName) = (Raw(mail.Subject, mail.HeaderCharset), Raw(mail.FromName, mail.HeaderCharset));
         if (requested.Contains("ENVELOPE"))
         {
             var date = mail.SentAt is { } sent ? $"\"{Date(sent, "ddd, dd MMM yyyy HH:mm:ss zzz")}\"" : "NIL";
             var from = mail.FromAddress is null
                 ? "NIL"
-                : $"(({Quote(mail.FromName)} NIL {Quote(mail.FromAddress.Split('@')[0])} {Quote(mail.FromAddress.Split('@')[1])}))";
-            items.Add($"ENVELOPE ({date} {Quote(mail.Subject)} {from} NIL NIL NIL NIL NIL NIL {Quote(mail.MessageId)})");
+                : $"(({Quote(fromName)} NIL {Quote(mail.FromAddress.Split('@')[0])} {Quote(mail.FromAddress.Split('@')[1])}))";
+            items.Add($"ENVELOPE ({date} {Quote(subject)} {from} NIL NIL NIL NIL NIL NIL {Quote(mail.MessageId)})");
+        }
+
+        // literal 要放最後：後面接的是關閉 FETCH 的括號
+        if (HeaderFieldsPattern.Match(requested) is { Success: true } fields)
+        {
+            var headers = new StringBuilder();
+            if (subject is not null) headers.Append($"Subject: {subject}\r\n");
+            if (mail.FromAddress is not null) headers.Append(fromName is null ? $"From: {mail.FromAddress}\r\n" : $"From: {fromName} <{mail.FromAddress}>\r\n");
+            headers.Append("\r\n");
+            items.Add($"BODY[{fields.Groups[1].Value}] {{{headers.Length}}}\r\n{headers}");
         }
 
         return string.Join(' ', items);
     }
+
+    private static readonly System.Text.RegularExpressions.Regex HeaderFieldsPattern = new(@"BODY\.PEEK\[(HEADER\.FIELDS \([^)]*\))\]");
+
+    // 有 charset 時照那個編碼轉成原始 byte、不加 RFC 2047 的標記，和沒照標準寫的信一樣。Latin1 讓每個 byte 對到一個字
+    private static string? Raw(string? value, string? charset) =>
+        value is null || charset is null ? value : Encoding.Latin1.GetString(Encoding.GetEncoding(charset).GetBytes(value));
 
     // zzz 會輸出 +08:00，IMAP 要的是 +0800，只能改最後的偏移，不能動時間裡的冒號
     private static string Date(DateTimeOffset value, string format)
