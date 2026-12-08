@@ -40,7 +40,7 @@ dotnet test DeskNotifier.Plugins.slnx
 在 `desk-notifier-plugins` 執行：
 
 ```
-dotnet run --project ../desk-notifier/src/DeskNotifier.PluginPack -- src/Mattermost/Mattermost.csproj --output artifacts
+dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mattermost/Mattermost.csproj --output artifacts
 ```
 
 Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Mail2000/Mail2000.csproj`。
@@ -52,7 +52,7 @@ Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Ma
 發布會把 `src` 底下所有插件一起打包、簽章，產生 Desk Notifier 檢查更新時讀的插件索引。在 `desk-notifier-plugins` 執行：
 
 ```
-dotnet run --project ../desk-notifier/src/DeskNotifier.PluginPack -- release --plugins . --key D:\keys\desk-notifier-signing.pem --output artifacts\releases
+dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- release --plugins . --key D:\keys\desk-notifier-signing.pem --output artifacts\releases
 ```
 
 - 指令會問金鑰檔的密碼。金鑰檔不能放在任何 git repo 裡。
