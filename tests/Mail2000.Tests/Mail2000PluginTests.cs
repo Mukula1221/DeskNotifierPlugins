@@ -54,8 +54,17 @@ public class Mail2000PluginTests
         Assert.Equal("mail2000", info.Id);
         Assert.Equal("Mail2000", info.Name);
         Assert.Equal("收件夾和你自己建的資料夾有新信時跳通知。", info.Description);
-        Assert.Equal(new Version(0, 3, 0), info.Version);
         Assert.Equal(new Version(0, 3, 0), info.MinimumHostVersion);
+    }
+
+    // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，會被擋下來
+    [Fact]
+    public void Info_VersionIsTheOneInTheProjectFile()
+    {
+        var version = new Mail2000Plugin().Info.Version;
+        Assert.Equal(ProjectVersion.Of("Mail2000"), version);
+        Assert.NotEqual(new Version(1, 0, 0), version);
+        Assert.Equal(-1, version.Revision);
     }
 
     [Fact] public void Description_PassesTheContractChecks() => PluginContractChecks.CheckDescription(new Mail2000Plugin());

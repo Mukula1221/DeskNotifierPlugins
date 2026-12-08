@@ -32,7 +32,7 @@ public sealed class MattermostPlugin : INotifierPlugin
     /// <inheritdoc />
     public PluginInfo Info { get; } = new(
         "mattermost", "Mattermost", "Mattermost 有人私訊你、提到你、回覆你追蹤的討論串，或在你的頻道發新訊息時跳通知。",
-        new Version(0, 3, 0), new Version(0, 3, 0), "M4 4h16v12H9l-5 4z", "#1E325C");
+        OwnVersion.Of(typeof(MattermostPlugin)), new Version(0, 3, 0), "M4 4h16v12H9l-5 4z", "#1E325C");
 
     /// <inheritdoc />
     public IReadOnlyList<SettingField> Fields { get; } =

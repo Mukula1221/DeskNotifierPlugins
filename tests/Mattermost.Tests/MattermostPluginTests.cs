@@ -22,11 +22,15 @@ public class MattermostPluginTests
     }
 
     // 送完整內文要主程式 0.3.0
-    [Fact] public void Info_NeedsHost030()
+    [Fact] public void Info_NeedsHost030() => Assert.Equal(new Version(0, 3, 0), new MattermostPlugin().Info.MinimumHostVersion);
+
+    // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，會被擋下來
+    [Fact] public void Info_VersionIsTheOneInTheProjectFile()
     {
-        var info = new MattermostPlugin().Info;
-        Assert.Equal(new Version(0, 3, 0), info.Version);
-        Assert.Equal(new Version(0, 3, 0), info.MinimumHostVersion);
+        var version = new MattermostPlugin().Info.Version;
+        Assert.Equal(ProjectVersion.Of("Mattermost"), version);
+        Assert.NotEqual(new Version(1, 0, 0), version);
+        Assert.Equal(-1, version.Revision);
     }
 
     [Fact] public void Notify_IsAChoiceLikeTheWebApp()

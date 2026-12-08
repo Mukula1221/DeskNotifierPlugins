@@ -14,4 +14,7 @@
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk.Testing/DeskNotifier.PluginSdk.Testing.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/ProjectVersion.cs" Link="Shared/ProjectVersion.cs" />
+  </ItemGroup>
 </Project>

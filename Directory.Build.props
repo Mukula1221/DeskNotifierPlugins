@@ -10,7 +10,6 @@
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
     <!-- PluginSdk 用到的 DeskKit.Forms 還沒有人發布，打包出來的套件裝不起來。要發布時再打開 -->
     <IsPackable>false</IsPackable>
-    <Version>0.1.0</Version>
     <!-- 執行檔會公開，不能留下編譯電腦的資料夾路徑和帳號名稱 -->
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
   </PropertyGroup>

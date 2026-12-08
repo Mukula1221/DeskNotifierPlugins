@@ -23,6 +23,18 @@ Deskkit/
 dotnet test DeskNotifier.Plugins.slnx
 ```
 
+## 版本號
+
+每個插件的版本寫在自己的 `.csproj`，例如 `src/Mattermost/Mattermost.csproj` 的 `<Version>0.3.0</Version>`。插件的 `Info.Version` 讀的就是這個值。
+
+改版時一起做這幾件事：
+
+1. 改 `.csproj` 的 `<Version>`，只寫三段，例如 `0.4.0`。
+2. 在同一個資料夾的 `CHANGELOG.md` 加一段 `## 0.4.0`，下一行寫這一版改了什麼。發布指令會把這一行放進插件索引，使用者在 Desk Notifier 的「插件」畫面看到的就是這一行。
+3. 用到新版主程式才有的功能時，才調高插件程式裡的 `MinimumHostVersion`。
+
+忘了寫 `<Version>` 的話，.NET 會給 `1.0.0`，測試 `Info_VersionIsTheOneInTheProjectFile` 會擋下來。
+
 ## 打包
 
 在 `desk-notifier-plugins` 執行：
@@ -33,7 +45,24 @@ dotnet run --project ../desk-notifier/src/DeskNotifier.PluginPack -- src/Matterm
 
 Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Mail2000/Mail2000.csproj`。
 
-`artifacts` 資料夾裡會多一個 `.dnplugin` 檔。打包時會載入插件做檢查，插件的介紹或設定欄位不合規定，這一步會失敗。
+`artifacts` 資料夾裡會多一個 `.dnplugin` 檔，檔名是「專案名稱-版本」，例如 `Mattermost-0.3.0.dnplugin`。打包時會載入插件做檢查，插件的介紹或設定欄位不合規定，這一步會失敗。
+
+## 發布
+
+發布會把 `src` 底下所有插件一起打包、簽章，產生 Desk Notifier 檢查更新時讀的插件索引。在 `desk-notifier-plugins` 執行：
+
+```
+dotnet run --project ../desk-notifier/src/DeskNotifier.PluginPack -- release --plugins . --key D:\keys\desk-notifier-signing.pem --output artifacts\releases
+```
+
+- 指令會問金鑰檔的密碼。金鑰檔不能放在任何 git repo 裡。
+- 第一次發布、GitHub 上還沒有任何 Release 時，加 `--first`。
+- 版本沒變的插件，沿用目前已發布的插件檔。版本變大的插件，`CHANGELOG.md` 一定要有那一版的段落。
+- 要從插件索引拿掉一個插件時，加 `--drop <識別碼>`，例如 `--drop mail2000`。
+- 做完會印出上傳用的 `gh release create` 指令。指令只印出來，要自己執行。
+- 上傳後執行印出來的 `check-published` 指令，確認 GitHub 上的插件索引和插件檔都對。
+
+金鑰怎麼產生、公鑰要貼到哪裡，看 desk-notifier 的 `docs/writing-plugins.md`「發布到插件索引」。
 
 ## 驗收
 

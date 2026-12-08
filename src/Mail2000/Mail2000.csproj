@@ -2,10 +2,14 @@
   <PropertyGroup>
     <!-- 沒有設 AssemblyName：打包指令要求專案名稱等於主檔名稱，所以編出來是 Mail2000.dll -->
     <RootNamespace>DeskNotifier.Plugins.Mail2000</RootNamespace>
+    <Version>0.3.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MailKit" />
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
     <InternalsVisibleTo Include="Mail2000.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/OwnVersion.cs" Link="Shared/OwnVersion.cs" />
   </ItemGroup>
 </Project>
