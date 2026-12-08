@@ -35,10 +35,24 @@ public class NotificationFactoryTests
         var item = Create(PostOf("  開會了\n請看  "));
 
         Assert.Equal("p1", item.Id);
-        Assert.Equal("  開會了\n請看  ", item.Body);
+        Assert.Equal("開會了\n請看", item.Body);
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_765_100_000_000), item.Time);
         Assert.Equal(Link, item.OpenUri);
     }
+
+    // 系統通知和清單那一行是純文字，Markdown 的符號拿掉。閱讀畫面的 Content 照樣是 Markdown
+    [Fact] public void Body_IsPlainText_ContentStaysMarkdown()
+    {
+        var item = Create(PostOf("**今天 3 點** 改到 [會議室 B](https://example.com/b) :smile:"));
+
+        Assert.Equal("今天 3 點 改到 會議室 B 😄", item.Body);
+        Assert.Equal("**今天 3 點** 改到 [會議室 B](https://example.com/b) :smile:", item.Content!.Text);
+    }
+
+    [Fact] public void CardBody_IsPlainTextToo() =>
+        Assert.Equal("部署 成功", Create(PostOf("", attachments: [new PostAttachment("", "部署 **成功**", "", [])])).Body);
+
+    [Fact] public void OnlyMarks_BodySaysSentAMessage() => Assert.Equal("傳了一則訊息", Create(PostOf("```\n```")).Body);
 
     [Fact] public void FilesOnly_BodySaysSentFiles() => Assert.Equal("傳了檔案", Create(PostOf("", hasFiles: true)).Body);
 

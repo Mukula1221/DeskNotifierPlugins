@@ -72,4 +72,4 @@ Mail2000 插件要用真的 Mail2000 信箱驗收，步驟寫在 `desk-notifier`
 
 ## 套件
 
-Mattermost 插件沒有用任何套件。Mail2000 插件用 MailKit 連 IMAP（讀信箱的標準通訊協定），MailKit 會一起打進插件檔。
+Mattermost 插件沒有用任何套件。表情代碼的對照表 `src/Mattermost/Rules/emoji.tsv` 是從 emoji-datasource 16.0.0 的資料產生的（MIT 授權，授權全文在檔案開頭），只用名稱和碼點，沒有用圖片。Mail2000 插件用 MailKit 連 IMAP（讀信箱的標準通訊協定），MailKit 會一起打進插件檔。

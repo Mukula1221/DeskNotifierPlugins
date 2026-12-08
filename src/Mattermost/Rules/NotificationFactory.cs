@@ -85,9 +85,11 @@ internal static class NotificationFactory
 
     // 先看檔案、再看附件是設計文件第 5 節定的順序（使用者的決定），不是照網頁版，不要照網頁版改
     // 附件照網頁版依序取「第一個」附件的 fallback、pretext、text。第一個附件沒有文字時不往後找
+    // 系統通知和清單那一行顯示不了 Markdown，所以轉成純文字。只有符號、轉完是空的，當成沒有文字
     private static string BodyOf(Post post)
     {
-        if (!string.IsNullOrWhiteSpace(post.Message)) return post.Message;
+        var message = PlainText.FromMarkdown(post.Message);
+        if (message.Length > 0) return message;
         if (post.HasFiles) return "傳了檔案";
 
         var first = post.Attachments.FirstOrDefault();
@@ -95,7 +97,8 @@ internal static class NotificationFactory
         {
             foreach (var text in new[] { first.Fallback, first.Pretext, first.Text })
             {
-                if (!string.IsNullOrWhiteSpace(text)) return text;
+                var plain = PlainText.FromMarkdown(text ?? "");
+                if (plain.Length > 0) return plain;
             }
         }
         return "傳了一則訊息";

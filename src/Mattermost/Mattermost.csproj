@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- 沒有設 AssemblyName：打包指令要求專案名稱等於主檔名稱，所以編出來是 Mattermost.dll -->
     <RootNamespace>DeskNotifier.Plugins.Mattermost</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
@@ -10,5 +10,9 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/OwnVersion.cs" Link="Shared/OwnVersion.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 表情代碼的對照表，來源和授權寫在檔案開頭 -->
+    <EmbeddedResource Include="Rules/emoji.tsv" LogicalName="DeskNotifier.Plugins.Mattermost.emoji.tsv" />
   </ItemGroup>
 </Project>
