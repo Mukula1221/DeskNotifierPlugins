@@ -14,7 +14,7 @@ public class MailNotificationsTests
         var sent = Received.AddMinutes(-3);
         var mail = new MailSummary(5, "m@example.com", "王小明", "wang@example.com", "測試環境好了", sent, Received, false, false);
 
-        var item = MailNotifications.Create("id-1", mail, null, Open);
+        var item = MailNotifications.Create("id-1", mail, Open);
 
         Assert.Equal("id-1", item.Id);
         Assert.Equal("王小明", item.Title);
@@ -27,16 +27,10 @@ public class MailNotificationsTests
         Assert.Equal(TimeSpan.Zero, item.HoldFor);
     }
 
-    [Fact] public void FolderMail_HasThePathInFront()
-    {
-        var mail = new MailSummary(5, null, "王小明", "wang@example.com", "測試環境好了", null, Received, false, false);
-        Assert.Equal("[專案/客戶A] 測試環境好了", MailNotifications.Create("i", mail, "專案/客戶A", Open).Body);
-    }
-
     [Fact] public void MissingNameSubjectAndDate_StillMakeANotification()
     {
         var mail = new MailSummary(5, null, "  ", "wang@example.com", "   ", null, Received, false, false);
-        var item = MailNotifications.Create("i", mail, null, Open);
+        var item = MailNotifications.Create("i", mail, Open);
         Assert.Equal("wang@example.com", item.Title);
         Assert.Equal("（沒有主旨）", item.Body);
         Assert.Equal(Received, item.Time);
@@ -45,9 +39,43 @@ public class MailNotificationsTests
     [Fact] public void MissingNameAndAddress_GivesEmptyTitle()
     {
         var mail = new MailSummary(5, null, null, null, null, null, Received, false, false);
-        var item = MailNotifications.Create("i", mail, "專案", Open);
+        var item = MailNotifications.Create("i", mail, Open);
         Assert.Equal("", item.Title);
-        Assert.Equal("[專案] （沒有主旨）", item.Body);
+        Assert.Equal("（沒有主旨）", item.Body);
+    }
+
+    private static NotificationItem Subject(string subject) =>
+        MailNotifications.Create("i", new MailSummary(5, null, "王小明", "wang@example.com", subject, null, Received, false, false), Open);
+
+    private static MessageContent Content(string text, params string[] attachments) =>
+        new(text, ContentFormat.PlainText) { Attachments = [.. attachments.Select(a => new ContentAttachment(a, 10))] };
+
+    [Fact] public void WithContent_AddsTheStartOfTheTextOnTheSecondLine()
+    {
+        var content = Content("各位同仁好：\r\n\r\n  Vitals ESP 將於 12/10 停機維護。\n謝謝", "附件.pdf");
+
+        var item = MailNotifications.WithContent(Subject("【MIS公告】停機通知"), content);
+
+        Assert.Equal("【MIS公告】停機通知\n各位同仁好： Vitals ESP 將於 12/10 停機維護。 謝謝", item.Body);
+        Assert.Same(content, item.Content);
+    }
+
+    [Fact] public void WithContent_CutsLongTextAt100Characters()
+    {
+        var item = MailNotifications.WithContent(Subject("主旨"), Content(new string('字', 99) + "😀尾巴"));
+
+        Assert.Equal("主旨\n" + new string('字', 99) + "😀…", item.Body);
+    }
+
+    [Fact] public void WithContent_NoText_ShowsTheFirstAttachmentAndHowManyMore()
+    {
+        Assert.Equal("主旨\n報價單.pdf", MailNotifications.WithContent(Subject("主旨"), Content("  \r\n ", "報價單.pdf")).Body);
+        Assert.Equal("主旨\n報價單.pdf +2", MailNotifications.WithContent(Subject("主旨"), Content("", "報價單.pdf", "a.png", "b.png")).Body);
+    }
+
+    [Fact] public void WithContent_NoTextNoAttachments_KeepsOnlyTheSubject()
+    {
+        Assert.Equal("主旨", MailNotifications.WithContent(Subject("主旨"), Content(" ")).Body);
     }
 
     [Fact] public void TrackedMailId_IsStable_AndUnambiguousWhenFolderHasSeparator()

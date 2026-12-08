@@ -104,7 +104,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 {
                     case null:
                         var tracked = new TrackedMail(folder.FullName, position.UidValidity, mail.Uid);
-                        var item = MailNotifications.Create(tracked.Id, mail, folder.Role == FolderRole.Inbox ? null : path, settings.OpenUri);
+                        var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUri);
                         found.Add((item, mail.ReceivedAt, tracked, hash));
                         break;
                     case SkipReason.MovedOld or SkipReason.AlreadyNotified:
@@ -127,7 +127,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
         var contents = await LoadContentsAsync([.. found.Select(f => f.Tracked)], ct);
         var sorted = found
-            .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = f.Item with { Content = content } } : f)
+            .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = MailNotifications.WithContent(f.Item, content) } : f)
             .OrderBy(f => f.ReceivedAt)
             .ToList();
 

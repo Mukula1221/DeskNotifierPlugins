@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using DeskNotifier.Plugins.Mail2000.Imap;
 using DeskNotifier.PluginSdk;
 
@@ -7,15 +9,46 @@ internal static class MailNotifications
 {
     public static readonly NotificationKind Kind = new("封", "新信");
 
-    /// <param name="folderPath">FolderSelection.DisplayPath；收件夾傳 null。</param>
-    public static NotificationItem Create(string id, MailSummary mail, string? folderPath, Uri openUri)
+    /// <summary>系統通知第二行最多幾個字，超過的加「…」。</summary>
+    public const int PreviewLength = 100;
+
+    private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
+
+    /// <summary>標題是寄件者，內文是主旨。內文開頭等抓到信件內容再用 <see cref="WithContent"/> 加。</summary>
+    public static NotificationItem Create(string id, MailSummary mail, Uri openUri)
     {
         var title = FirstNonBlank(mail.FromName, mail.FromAddress) ?? "";
         var subject = string.IsNullOrWhiteSpace(mail.Subject) ? "（沒有主旨）" : mail.Subject;
-        var body = folderPath is null ? subject : $"[{folderPath}] {subject}";
 
         // IsCatchUp 在這裡一律 false，PollingNotifierPlugin 會依補漏的階段蓋掉
-        return new NotificationItem(id, title, body, mail.SentAt ?? mail.ReceivedAt, openUri, Kind, false);
+        return new NotificationItem(id, title, subject, mail.SentAt ?? mail.ReceivedAt, openUri, Kind, false);
+    }
+
+    /// <summary>
+    /// 帶上閱讀畫面的內容，內文第二行放信件內文的開頭。沒有內文時放第一個附件的名稱，例如「報價單.pdf +2」。
+    /// 兩個都沒有就只有主旨那一行。
+    /// </summary>
+    public static NotificationItem WithContent(NotificationItem item, MessageContent content)
+    {
+        var preview = Preview(content);
+        return item with { Content = content, Body = preview.Length == 0 ? item.Body : $"{item.Body}\n{preview}" };
+    }
+
+    private static string Preview(MessageContent content)
+    {
+        var text = Spaces.Replace(content.Text, " ").Trim();
+        if (text.Length > 0) return Cut(text);
+
+        var attachments = content.Attachments;
+        if (attachments.Count == 0) return "";
+        return attachments.Count == 1 ? attachments[0].Name : $"{attachments[0].Name} +{attachments.Count - 1}";
+    }
+
+    // 照使用者看到的字數算，emoji 這種兩個 char 的字不會被切一半
+    private static string Cut(string text)
+    {
+        var info = new StringInfo(text);
+        return info.LengthInTextElements <= PreviewLength ? text : info.SubstringByTextElements(0, PreviewLength) + "…";
     }
 
     private static string? FirstNonBlank(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));

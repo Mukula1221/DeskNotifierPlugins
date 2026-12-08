@@ -142,7 +142,7 @@ public class Mail2000PluginTests
         Assert.Single(mailbox.Connections);
         Assert.True(mailbox.Connections[0].IsDisposed);
         Assert.Equal(["Log 登入信箱"], context.Calls.Where(c => c.StartsWith("Log")));
-        Assert.Equal("第二輪才到", Assert.Single(context.Items).Body);
+        Assert.Equal("第二輪才到\n內文", Assert.Single(context.Items).Body);
         PluginContractChecks.CheckCalls(context);
     }
 
@@ -259,7 +259,7 @@ public class Mail2000PluginTests
         var second = new RecordingContext(Values(), first.Checkpoint);
         await StopAsync(await StartAsync(plugin, second));
 
-        Assert.Equal("[專案] 關機時到的", Assert.Single(second.Items).Body);
+        Assert.Equal("關機時到的\n內文", Assert.Single(second.Items).Body);
         Assert.True(second.Items[0].IsCatchUp);
         PluginContractChecks.CheckCalls(first);
         PluginContractChecks.CheckCalls(second);

@@ -65,7 +65,7 @@ public class MailPollerTests
         var item = Assert.Single(result.Items);
         Assert.Equal($"1:{uid}:INBOX", item.Id);
         Assert.Equal("王小明", item.Title);
-        Assert.Equal("測試環境好了", item.Body);
+        Assert.Equal("測試環境好了\n內文", item.Body);
         Assert.Equal(sent, item.Time);
         Assert.Equal(Open, item.OpenUri);
         Assert.Equal(MailNotifications.Kind, item.Kind);
@@ -88,7 +88,7 @@ public class MailPollerTests
         var result = await PollAsync(checkpoint);
 
         // 照收到的時間由舊到新排，不是照資料夾的順序
-        Assert.Equal(["[專案/客戶A] 報價", "午餐"], result.Items.Select(i => i.Body));
+        Assert.Equal(["報價\n內文", "午餐\n內文"], result.Items.Select(i => i.Body));
         Assert.Equal("1:1:專案/客戶A", result.Items[0].Id);
     }
 
@@ -124,7 +124,7 @@ public class MailPollerTests
 
         var result = await PollAsync(checkpoint, "電子報");
 
-        Assert.Equal(["[專案] 要看的"], result.Items.Select(i => i.Body));
+        Assert.Equal(["要看的\n內文"], result.Items.Select(i => i.Body));
         Assert.All(_mailbox.Calls, c => Assert.DoesNotContain("電子報", c));
         Assert.Equivalent(new[] { "INBOX", "專案" }, Parsed(result).Folders.Keys.ToArray());
     }
@@ -323,7 +323,7 @@ public class MailPollerTests
 
         var second = await PollAsync(checkpoint);
 
-        Assert.Equal(["[報價單] 照常"], second.Items.Select(i => i.Body));
+        Assert.Equal(["照常\n內文"], second.Items.Select(i => i.Body));
         Assert.Single(_log, l => l.StartsWith("專案：") && l.Contains("打不開"));
         Assert.Equal(new FolderPosition(1, 1), Parsed(second).Folders["專案"]);
 
@@ -331,7 +331,7 @@ public class MailPollerTests
         _time.Advance(TimeSpan.FromMinutes(1));
         _mailbox.Break("專案", false);
         var third = await PollAsync(second.Checkpoint);
-        Assert.Equal(["[專案] 晚點才看得到"], third.Items.Select(i => i.Body));
+        Assert.Equal(["晚點才看得到\n內文"], third.Items.Select(i => i.Body));
     }
 
     [Fact]
@@ -435,16 +435,16 @@ public class MailPollerTests
         Assert.Contains(_mailbox.Calls, c => StripConnection(c) == $"FetchText INBOX {uid} {MailContent.NormalBytes}");
     }
 
-    // 系統通知和清單還是只有主旨，內文只在閱讀畫面
+    // 系統通知和清單：第一行主旨，第二行內文的開頭
     [Fact]
-    public async Task NotifiedMail_BodyIsStillTheSubject()
+    public async Task NotifiedMail_BodyIsTheSubjectThenTheStartOfTheText()
     {
         var checkpoint = await PollAndWaitAsync(null);
         _mailbox.Deliver("INBOX", Now, subject: "測試環境好了");
 
         var item = Assert.Single((await PollAsync(checkpoint)).Items);
 
-        Assert.Equal("測試環境好了", item.Body);
+        Assert.Equal("測試環境好了\n內文", item.Body);
         Assert.Equal("內文", item.Content!.Text);
     }
 
