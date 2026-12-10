@@ -32,6 +32,8 @@ public class MentionDetectorTests
     [InlineData("`沒有成對 @ming", true)]
     [InlineData("[連結](https://example.com/@ming)", false)]
     [InlineData("https://example.com/@ming", false)]
+    [InlineData("請看https://example.com/@ming", false)]
+    [InlineData("請看www.example.com/@ming", false)]
     [InlineData("[foo](this \"shouldn't mention @ming at all\")", false)]
     [InlineData("[@ming](https://example.com)", true)]
     [InlineData(":ming:", false)]

@@ -20,9 +20,13 @@ internal sealed class TokenCache
         lock (_gate) _tokens[Key(server, account)] = token;
     }
 
-    public void Remove(Uri server, string account)
+    // 只移除自己那一個：上一個 RunAsync 晚一步登出時，存的可能已經換成新的這一次登入拿到的
+    public void Remove(Uri server, string account, string token)
     {
-        lock (_gate) _tokens.Remove(Key(server, account));
+        lock (_gate)
+        {
+            if (_tokens.TryGetValue(Key(server, account), out var stored) && stored == token) _tokens.Remove(Key(server, account));
+        }
     }
 
     // AbsoluteUri 已經把主機名稱轉成小寫。帳號區分大小寫：Mattermost 帳號雖然不分，但多登入一次比拿錯 token 安全

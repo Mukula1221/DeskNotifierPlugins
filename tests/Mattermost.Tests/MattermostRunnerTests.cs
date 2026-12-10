@@ -666,6 +666,22 @@ public class MattermostRunnerTests
         Assert.False(run.Running.IsCompleted);
     }
 
+    // 沒有識別碼的話，所有不是回覆的通知都會被當成那一則的回覆收回
+    [Fact]
+    public async Task PostDeleted_WithoutId_ChangesNothing()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync();
+        run.Events.Push(Live(PostOf("p1", "d1", T + 1000), "D"));
+        await run.Context.WaitForAsync(c => c.Contains("Publish p1"));
+
+        run.Events.Push(new PostDeleted("", ""));
+        await run.SettleAsync();
+
+        Assert.DoesNotContain(run.Context.Calls, c => c.StartsWith("MarkDeleted"));
+        Assert.Equal("p1", Assert.Single(Checkpoint.TryParse(run.Context.Checkpoint)!.Unread).PostId);
+    }
+
     // 刪掉討論串第一則時，主機只推第一則（筆記第 5 題）
     [Fact]
     public async Task PostDeleted_ThreadRoot_AlsoDeletesItsReplies()
@@ -1010,7 +1026,23 @@ public class MattermostRunnerTests
         Assert.Null(cache.Get(server, "Ming"));
         Assert.Null(cache.Get(new Uri("https://other.example.com/"), "ming"));
 
-        cache.Remove(server, "ming");
+        cache.Remove(server, "ming", "t1");
+        Assert.Null(cache.Get(server, "ming"));
+    }
+
+    // 上一次執行停不下來被放棄，晚一步登出時，不能清掉新的這一次登入拿到的
+    [Fact]
+    public void TokenCache_Remove_OnlyThatToken()
+    {
+        var cache = new TokenCache();
+        var server = new Uri("https://chat.example.com/");
+        cache.Set(server, "ming", "t1");
+        cache.Set(server, "ming", "t2");
+
+        cache.Remove(server, "ming", "t1");
+        Assert.Equal("t2", cache.Get(server, "ming"));
+
+        cache.Remove(server, "ming", "t2");
         Assert.Null(cache.Get(server, "ming"));
     }
 
@@ -1024,7 +1056,7 @@ public class MattermostRunnerTests
         {
             cache.Set(server, $"user{i}", $"t{i}");
             _ = cache.Get(server, $"user{(i + 1) % 50}");
-            if (i % 2 == 0) cache.Remove(server, $"user{i}");
+            if (i % 2 == 0) cache.Remove(server, $"user{i}", $"t{i}");
         })));
 
         Assert.Equal("t1", cache.Get(server, "user1"));

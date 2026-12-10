@@ -103,7 +103,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             }
             catch (MattermostUnauthorizedException)
             {
-                tokens.Remove(api.Server, _account);
+                tokens.Remove(api.Server, _account, cached);
             }
         }
 
@@ -112,7 +112,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
 
     private async Task SignInAgainAsync(CancellationToken ct)
     {
-        tokens.Remove(api.Server, _account);
+        if (api.Token is { } rejected) tokens.Remove(api.Server, _account, rejected);
         await SignInWithPasswordAsync(ct);
     }
 
@@ -125,8 +125,8 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
 
     private async Task SignOutAsync()
     {
-        tokens.Remove(api.Server, _account);
         if (api.Token is null) return;
+        tokens.Remove(api.Server, _account, api.Token);
 
         // 不能用已經取消的 ct，不然請求馬上被取消，主機上的登入會留著
         using var limit = new CancellationTokenSource(SignOutLimit, time);
@@ -400,6 +400,9 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
 
     private void HandleDeleted(PostDeleted deleted)
     {
+        // 沒有識別碼的話，下面會把所有不是回覆的都當成這一則的回覆收回
+        if (deleted.PostId.Length == 0) return;
+
         _context.MarkDeleted(deleted.PostId);
 
         // 刪掉討論串第一則時，主機連回覆一起刪，但只推第一則（筆記第 5 題）

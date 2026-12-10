@@ -14,8 +14,9 @@ internal static class MentionDetector
     private static readonly string[] ChannelWideKeywords = ["@channel", "@all", "@here"];
 
     // 自動連結的文字不會被走訪：server/public/shared/markdown/autolink.go、inlines.go
+    // 不用 \b：.NET 把中文字也算成字母，「請看https://」的「看」和「h」中間不算字的邊界
     private static readonly Regex AutoLink = new(
-        @"(?:\b(?:https?|ftp)://|\b(?:mailto|tel):|\bwww\.)\S*",
+        @"(?<![A-Za-z0-9])(?:(?:https?|ftp)://|(?:mailto|tel):|www\.)\S*",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // [文字](網址 "標題")：網址和標題不比對，顯示的文字要比對（notification_test.go:1235）
