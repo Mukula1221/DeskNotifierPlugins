@@ -1,0 +1,88 @@
+name: CI
+
+# 推上任何分支或開 PR：編譯、跑全部測試，Windows 那台再打包每個插件。
+# 打包檔放在這次執行頁面最下面的 Artifacts，給驗收用，在 Desk Notifier 的「插件」畫面用「從檔案安裝…」裝。正式版一律走 README 的「發布」。
+on:
+  push:
+    branches: ['**']
+  # fork 來的 PR 只有讀取權限，也拿不到 secret。不要改成 pull_request_target，那會讓別人的程式碼拿到寫入權限
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同一個分支連推好幾次時，只跑最後一次
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    strategy:
+      # 一個系統失敗時，另一個也要跑完，才知道是不是只有一邊有問題
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 插件用 desk-notifier 的 PluginSdk 和打包工具，desk-notifier 又用 deskkit。
+      # desk-notifier 用 main 的最新版，和插件作者平常放在旁邊的一樣；deskkit 用 desk-notifier 指定的標籤
+      - name: 取得 desk-notifier 和 deskkit
+        shell: bash
+        run: |
+          git clone --quiet --depth 1 https://github.com/Mukula1221/desk-notifier.git ../desk-notifier
+          echo "desk-notifier $(git -C ../desk-notifier rev-parse HEAD)"
+          version=$(sed -n 's:.*<DeskKitVersion>\(.*\)</DeskKitVersion>.*:\1:p' ../desk-notifier/Directory.Build.props)
+          if ! git clone --quiet --depth 1 --branch "v${version}" https://github.com/Mukula1221/deskkit.git ../deskkit; then
+            echo "deskkit 還沒有 v${version} 這個標籤。先在 deskkit 打標籤推上去，或改 desk-notifier 的 DeskKitVersion。"
+            exit 1
+          fi
+          echo "deskkit $(git -C ../deskkit rev-parse HEAD)"
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      # 執行 Actions 的電腦已經裝了更新的 SDK。global.json 指定 10.0，這裡確認真的用到 10.0，不是就失敗
+      - name: 確認 SDK 版本
+        shell: bash
+        run: dotnet --version | grep '^10[.]0[.]'
+
+      - name: 編譯
+        shell: bash
+        run: dotnet build DeskNotifier.Plugins.slnx
+
+      # 用 pwsh 跑，和 desk-notifier 一樣：從 Git Bash 啟動的程式不受檔案權限限制
+      - name: 測試
+        shell: pwsh
+        run: dotnet test --solution DeskNotifier.Plugins.slnx --no-build
+
+      # 打包時會載入插件檢查介紹和設定欄位，不合規定就失敗
+      - name: 打包插件
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mail2000/Mail2000.csproj --output artifacts
+          dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mattermost/Mattermost.csproj --output artifacts
+
+      # archive: false 直接上傳檔案本身，下載下來就能裝。一次只能傳一個檔，檔名有版本號，所以用萬用字元各抓一個
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/Mail2000-*.dnplugin
+          archive: false
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/Mattermost-*.dnplugin
+          archive: false

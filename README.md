@@ -27,6 +27,12 @@ dotnet test DeskNotifier.Plugins.slnx
 
 每個插件的版本寫在自己的 `.csproj`，例如 `src/Mattermost/Mattermost.csproj` 的 `<Version>0.3.0</Version>`。插件的 `Info.Version` 讀的就是這個值。
 
+版本號照[語意化版本](https://semver.org/lang/zh-TW/)，規則和主程式一樣：
+
+- 只修問題：加第三碼，例如 0.4.0 → 0.4.1。
+- 加功能或改設定欄位：加第二碼，例如 0.4.1 → 0.5.0。
+- 舊的設定或檢查點不能直接沿用：加第一碼。1.0.0 之前改成加第二碼，寫進 `CHANGELOG.md`。
+
 改版時一起做這幾件事：
 
 1. 改 `.csproj` 的 `<Version>`，只寫三段，例如 `0.4.0`。
@@ -47,7 +53,19 @@ Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Ma
 
 `artifacts` 資料夾裡會多一個 `.dnplugin` 檔，檔名是「專案名稱-版本」，例如 `Mattermost-0.3.0.dnplugin`。打包時會載入插件做檢查，插件的介紹或設定欄位不合規定，這一步會失敗。
 
+## CI
+
+推上任何分支或開 PR 時，GitHub Actions 在 Windows 和 macOS 各跑一次：
+
+1. 抓 `desk-notifier` 的 `main`，再照 `desk-notifier` 的 `DeskKitVersion` 抓 `deskkit` 同一版的標籤。
+2. 編譯，跑全部測試。
+3. 只有 Windows：打包每個插件。
+
+打包好的 `.dnplugin` 在那次執行頁面最下面的「Artifacts」，名稱就是檔名。在 Desk Notifier 打開「設定」的開發者選項「允許從檔案安裝沒有簽章的插件」，再到「插件」畫面按「從檔案安裝…」就能裝。這些檔只給驗收用，90 天後會被 GitHub 刪掉。
+
 ## 發布
+
+這一版的插件要先用 CI 打包的檔案，在另一台電腦照驗收清單驗過，才發布。
 
 發布會把 `src` 底下所有插件一起打包、簽章，產生 Desk Notifier 檢查更新時讀的插件索引。在 `desk-notifier-plugins` 執行：
 
