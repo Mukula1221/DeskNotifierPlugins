@@ -40,6 +40,27 @@ internal interface IMattermostApi : IDisposable
 
     /// <summary>頻道成員人數。達 1000 人時 @channel、@all、@here 不算（筆記第 1 題）。</summary>
     Task<int> GetChannelMemberCountAsync(string channelId, CancellationToken ct);
+
+    /// <summary>一則訊息。找不到（被刪掉）或沒有權限時回傳 null。</summary>
+    Task<Post?> GetPostAsync(string postId, CancellationToken ct);
+
+    /// <summary>自己在這個頻道的成員資料，要看 LastViewedAt。不在頻道裡時回傳 null。</summary>
+    Task<ChannelMember?> GetMyChannelMemberAsync(string channelId, CancellationToken ct);
+
+    /// <summary>緊接在 postId 後面的那則，沒有就是 null。collapsedThreads 時不算討論串的回覆。</summary>
+    Task<Post?> GetPostAfterAsync(string channelId, string postId, bool collapsedThreads, CancellationToken ct);
+
+    /// <summary>把頻道標成看過，和在網頁打開頻道一樣。主機找不到或不讓改時回傳 false。</summary>
+    Task<bool> ViewChannelAsync(string channelId, CancellationToken ct);
+
+    /// <summary>頻道從這則開始設回未讀。主機找不到或不讓改時回傳 false。</summary>
+    Task<bool> SetPostUnreadAsync(string postId, CancellationToken ct);
+
+    /// <summary>討論串看到 timestamp 為止。主機找不到或不讓改時回傳 false。</summary>
+    Task<bool> SetThreadReadAsync(string teamId, string rootId, long timestamp, CancellationToken ct);
+
+    /// <summary>討論串從這則開始設回未讀。主機找不到或不讓改時回傳 false。</summary>
+    Task<bool> SetThreadUnreadAsync(string teamId, string rootId, string postId, CancellationToken ct);
 }
 
 /// <summary>主機回 401。執行中 token 失效時會遇到，呼叫端要重新登入。</summary>

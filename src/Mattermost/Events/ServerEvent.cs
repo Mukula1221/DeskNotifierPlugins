@@ -1,4 +1,5 @@
 using DeskNotifier.Plugins.Mattermost.Api;
+using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mattermost.Events;
 
@@ -37,6 +38,9 @@ internal sealed record SettingsChanged(string? UserId) : ServerEvent;
 
 /// <summary>主機回應認證失敗。</summary>
 internal sealed record Unauthorized : ServerEvent;
+
+/// <summary>在工具標的已讀、未讀。不是主機推來的，和主機的事件放進同一個佇列照順序處理。</summary>
+internal sealed record ReadChangesArrived(IReadOnlyList<ReadChange> Changes) : ServerEvent;
 
 /// <summary>看不懂的一則事件。不帶內容，內容裡可能有訊息文字。</summary>
 internal sealed record UnreadableEvent : ServerEvent;

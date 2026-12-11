@@ -10,13 +10,13 @@ using ThreadState = DeskNotifier.Plugins.Mattermost.Api.ThreadState;
 
 namespace DeskNotifier.Plugins.Mattermost.Tests;
 
-public class MattermostRunnerTests
+public partial class MattermostRunnerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
     private static readonly long T = Now.ToUnixTimeMilliseconds();
     private static readonly long Day = (long)TimeSpan.FromDays(1).TotalMilliseconds;
 
-    private static FieldValues Values(string quietChannels = "[]", bool threads = true, string? oldChannels = null, string? notify = null)
+    private static FieldValues Values(string quietChannels = "[]", bool threads = true, string? oldChannels = null, string? notify = null, bool syncRead = false)
     {
         var stored = new Dictionary<string, string>
         {
@@ -24,6 +24,7 @@ public class MattermostRunnerTests
         };
         if (oldChannels is not null) stored["channels"] = oldChannels;
         if (notify is not null) stored["notify"] = notify;
+        if (syncRead) stored["syncRead"] = "true";
         return new FieldValues(stored, key => key == "password" ? FakeMattermostApi.Password : null);
     }
 

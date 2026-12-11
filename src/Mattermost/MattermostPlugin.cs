@@ -32,7 +32,7 @@ public sealed class MattermostPlugin : INotifierPlugin
     /// <inheritdoc />
     public PluginInfo Info { get; } = new(
         "mattermost", "Mattermost", "Mattermost 有人私訊你、提到你、回覆你追蹤的討論串，或在你的頻道發新訊息時跳通知。",
-        OwnVersion.Of(typeof(MattermostPlugin)), new Version(0, 3, 0), "M4 4h16v12H9l-5 4z", "#1E325C");
+        OwnVersion.Of(typeof(MattermostPlugin)), new Version(0, 16, 0), "M4 4h16v12H9l-5 4z", "#1E325C");
 
     /// <inheritdoc />
     public IReadOnlyList<SettingField> Fields { get; } =
@@ -51,6 +51,10 @@ public sealed class MattermostPlugin : INotifierPlugin
         },
         new("threads", "討論串有新回覆時通知", FieldKind.Toggle) { Default = "true" },
         new("quietChannels", "這些頻道不用每則都通知", FieldKind.MultiChoice) { LoadsChoices = true, VisibleWhen = new("notify", "all") },
+        new("syncRead", "已讀狀態同步到 Mattermost", FieldKind.Toggle)
+        {
+            Help = "在這裡標成已讀或未讀，Mattermost 上也跟著改。同一個頻道裡更早的訊息會一起變成已讀。",
+        },
     ];
 
     /// <inheritdoc />

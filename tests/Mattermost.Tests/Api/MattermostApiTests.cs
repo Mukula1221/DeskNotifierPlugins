@@ -562,6 +562,86 @@ public class MattermostApiTests
     }
 
     [Fact]
+    public async Task Post_IsReadById_MissingIsNull()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/posts/p1", """{"id":"p1","channel_id":"c1","root_id":"r1","user_id":"u2","message":"hi","type":"","create_at":5}""");
+        using var api = await SignedInAsync(handler);
+
+        var post = await api.GetPostAsync("p1", CancellationToken.None);
+
+        Assert.Equal(("p1", "c1", "r1", 5L), (post!.Id, post.ChannelId, post.RootId, post.CreateAt));
+        Assert.Null(await api.GetPostAsync("gone", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MyChannelMember_IsReadById_MissingIsNull()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/channels/c1/members/me", """{"channel_id":"c1","last_viewed_at":77,"notify_props":{}}""");
+        using var api = await SignedInAsync(handler);
+
+        Assert.Equal(77, (await api.GetMyChannelMemberAsync("c1", CancellationToken.None))!.LastViewedAt);
+        Assert.Null(await api.GetMyChannelMemberAsync("c2", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PostAfter_AsksForTheOneRightAfter()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/channels/c1/posts", request => FakeHttpHandler.Reply(request.Query.Contains("after=p1")
+            ? """{"order":["p2"],"posts":{"p2":{"id":"p2","channel_id":"c1","create_at":9}}}"""
+            : """{"order":[],"posts":{}}"""));
+        using var api = await SignedInAsync(handler);
+
+        Assert.Equal("p2", (await api.GetPostAfterAsync("c1", "p1", true, CancellationToken.None))?.Id);
+        Assert.Null(await api.GetPostAfterAsync("c1", "p2", false, CancellationToken.None));
+        Assert.Equal(
+            ["?after=p1&per_page=1&collapsedThreads=true", "?after=p2&per_page=1&collapsedThreads=false"],
+            handler.Requests.Where(r => r.Path == "/api/v4/channels/c1/posts").Select(r => r.Query));
+    }
+
+    // 和網頁一樣說自己支援收合回覆
+    [Fact]
+    public async Task ReadChanges_UseTheDocumentedAddresses()
+    {
+        var handler = Mattermost();
+        handler.On("POST", "/api/v4/channels/members/me/view", """{"status":"OK"}""");
+        handler.On("POST", "/api/v4/users/me/posts/p1/set_unread", "{}");
+        handler.On("PUT", "/api/v4/users/me/teams/t1/threads/r1/read/5", "{}");
+        handler.On("POST", "/api/v4/users/me/teams/t1/threads/r1/set_unread/p1", "{}");
+        using var api = await SignedInAsync(handler);
+
+        Assert.True(await api.ViewChannelAsync("c1", CancellationToken.None));
+        Assert.True(await api.SetPostUnreadAsync("p1", CancellationToken.None));
+        Assert.True(await api.SetThreadReadAsync("t1", "r1", 5, CancellationToken.None));
+        Assert.True(await api.SetThreadUnreadAsync("t1", "r1", "p1", CancellationToken.None));
+
+        using var view = JsonDocument.Parse(handler.Requests.Single(r => r.Path == "/api/v4/channels/members/me/view").Body);
+        Assert.Equal("c1", view.RootElement.GetProperty("channel_id").GetString());
+        Assert.True(view.RootElement.GetProperty("collapsed_threads_supported").GetBoolean());
+        using var unread = JsonDocument.Parse(handler.Requests.Single(r => r.Path == "/api/v4/users/me/posts/p1/set_unread").Body);
+        Assert.True(unread.RootElement.GetProperty("collapsed_threads_supported").GetBoolean());
+    }
+
+    // 訊息被刪掉、已經不在那個頻道：回傳 false，呼叫端寫 log、略過
+    [Theory, InlineData(HttpStatusCode.NotFound), InlineData(HttpStatusCode.Forbidden)]
+    public async Task ReadChanges_MissingOrForbidden_IsFalse(HttpStatusCode status)
+    {
+        var handler = Mattermost();
+        handler.On("POST", "/api/v4/channels/members/me/view", "{}", status);
+        handler.On("POST", "/api/v4/users/me/posts/p1/set_unread", "{}", status);
+        handler.On("PUT", "/api/v4/users/me/teams/t1/threads/r1/read/5", "{}", status);
+        handler.On("POST", "/api/v4/users/me/teams/t1/threads/r1/set_unread/p1", "{}", status);
+        using var api = await SignedInAsync(handler);
+
+        Assert.False(await api.ViewChannelAsync("c1", CancellationToken.None));
+        Assert.False(await api.SetPostUnreadAsync("p1", CancellationToken.None));
+        Assert.False(await api.SetThreadReadAsync("t1", "r1", 5, CancellationToken.None));
+        Assert.False(await api.SetThreadUnreadAsync("t1", "r1", "p1", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Errors_NeverContainPasswordOrToken()
     {
         var failures = new List<Func<Task>>();

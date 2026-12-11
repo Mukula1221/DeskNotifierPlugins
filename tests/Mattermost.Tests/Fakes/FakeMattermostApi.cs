@@ -49,6 +49,9 @@ internal sealed class FakeMattermostApi : IMattermostApi
     /// <summary>這些呼叫（寫法同 <see cref="Calls"/>）丟指定的例外，像斷網或主機拒絕。</summary>
     public Dictionary<string, Exception> Errors { get; } = [];
 
+    /// <summary>這些呼叫回傳「主機找不到或不讓改」，例如「ViewChannel d1」。</summary>
+    public HashSet<string> Refused { get; } = [];
+
     public Exception? SignOutError { get; set; }
 
     public bool IsDisposed { get; private set; }
@@ -127,6 +130,31 @@ internal sealed class FakeMattermostApi : IMattermostApi
 
     public Task<int> GetChannelMemberCountAsync(string channelId, CancellationToken ct) =>
         Authorized($"GetMemberCount {channelId}", ct, () => MemberCounts.GetValueOrDefault(channelId, 10));
+
+    public Task<Post?> GetPostAsync(string postId, CancellationToken ct) =>
+        Authorized($"GetPost {postId}", ct, () => Posts.FirstOrDefault(p => p.Id == postId));
+
+    public Task<ChannelMember?> GetMyChannelMemberAsync(string channelId, CancellationToken ct) =>
+        Authorized($"GetMember {channelId}", ct, () => Members.FirstOrDefault(m => m.ChannelId == channelId));
+
+    public Task<Post?> GetPostAfterAsync(string channelId, string postId, bool collapsedThreads, CancellationToken ct) =>
+        Authorized($"GetPostAfter {channelId} {postId}", ct, () =>
+        {
+            var after = Posts.Single(p => p.Id == postId).CreateAt;
+            return Posts.Where(p => p.ChannelId == channelId && p.CreateAt > after && !(collapsedThreads && p.RootId.Length > 0)).MinBy(p => p.CreateAt);
+        });
+
+    public Task<bool> ViewChannelAsync(string channelId, CancellationToken ct) => ChangeAsync($"ViewChannel {channelId}", ct);
+
+    public Task<bool> SetPostUnreadAsync(string postId, CancellationToken ct) => ChangeAsync($"SetPostUnread {postId}", ct);
+
+    public Task<bool> SetThreadReadAsync(string teamId, string rootId, long timestamp, CancellationToken ct) =>
+        ChangeAsync($"SetThreadRead {teamId} {rootId} {timestamp}", ct);
+
+    public Task<bool> SetThreadUnreadAsync(string teamId, string rootId, string postId, CancellationToken ct) =>
+        ChangeAsync($"SetThreadUnread {teamId} {rootId} {postId}", ct);
+
+    private Task<bool> ChangeAsync(string call, CancellationToken ct) => Authorized(call, ct, () => !Refused.Contains(call));
 
     private Task<T> Authorized<T>(string call, CancellationToken ct, Func<T> answer)
     {

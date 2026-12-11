@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -308,6 +309,68 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
             throw new PluginUnreachableException(reason, ex);
         }
     }
+
+    public async Task<Post?> GetPostAsync(string postId, CancellationToken ct)
+    {
+        var reply = await SendAsync(HttpMethod.Get, $"api/v4/posts/{Uri.EscapeDataString(postId)}", null, authorized: true, ct);
+        if (IsMissing(reply)) return null;
+
+        Ensure(reply);
+        using var doc = JsonDocument.Parse(reply.Body);
+        return ParsePost(doc.RootElement);
+    }
+
+    public async Task<ChannelMember?> GetMyChannelMemberAsync(string channelId, CancellationToken ct)
+    {
+        var reply = await SendAsync(HttpMethod.Get, $"api/v4/channels/{Uri.EscapeDataString(channelId)}/members/me", null, authorized: true, ct);
+        if (IsMissing(reply)) return null;
+
+        Ensure(reply);
+        using var doc = JsonDocument.Parse(reply.Body);
+        return ParseMember(doc.RootElement);
+    }
+
+    public async Task<Post?> GetPostAfterAsync(string channelId, string postId, bool collapsedThreads, CancellationToken ct)
+    {
+        // after 由舊到新取，per_page=1 就是緊接在後面的那則（未查證）
+        var path = $"api/v4/channels/{Uri.EscapeDataString(channelId)}/posts?after={Uri.EscapeDataString(postId)}&per_page=1&collapsedThreads={(collapsedThreads ? "true" : "false")}";
+        using var doc = JsonDocument.Parse(await GetOkAsync(path, ct));
+        if (!doc.RootElement.TryGetProperty("order", out var order) || order.ValueKind != JsonValueKind.Array || order.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        // posts 裡還有回覆的討論串第一則，要照 order 拿
+        return ParsePost(doc.RootElement.GetProperty("posts").GetProperty(order[0].GetString()!));
+    }
+
+    // 和網頁一樣說自己支援收合回覆。沒說的話，主機會把這個頻道的討論串也一起標成已讀（未查證）
+    public Task<bool> ViewChannelAsync(string channelId, CancellationToken ct) =>
+        ChangeAsync(HttpMethod.Post, "api/v4/channels/members/me/view",
+            JsonSerializer.Serialize(new { channel_id = channelId, prev_channel_id = "", collapsed_threads_supported = true }), ct);
+
+    public Task<bool> SetPostUnreadAsync(string postId, CancellationToken ct) =>
+        ChangeAsync(HttpMethod.Post, $"api/v4/users/me/posts/{Uri.EscapeDataString(postId)}/set_unread",
+            JsonSerializer.Serialize(new { collapsed_threads_supported = true }), ct);
+
+    public Task<bool> SetThreadReadAsync(string teamId, string rootId, long timestamp, CancellationToken ct) =>
+        ChangeAsync(HttpMethod.Put, $"api/v4/users/me/teams/{Uri.EscapeDataString(teamId)}/threads/{Uri.EscapeDataString(rootId)}/read/{timestamp.ToString(CultureInfo.InvariantCulture)}", null, ct);
+
+    public Task<bool> SetThreadUnreadAsync(string teamId, string rootId, string postId, CancellationToken ct) =>
+        ChangeAsync(HttpMethod.Post,
+            $"api/v4/users/me/teams/{Uri.EscapeDataString(teamId)}/threads/{Uri.EscapeDataString(rootId)}/set_unread/{Uri.EscapeDataString(postId)}", null, ct);
+
+    private async Task<bool> ChangeAsync(HttpMethod method, string path, string? json, CancellationToken ct)
+    {
+        var reply = await SendAsync(method, path, json, authorized: true, ct);
+        if (IsMissing(reply)) return false;
+
+        Ensure(reply);
+        return true;
+    }
+
+    // 訊息被刪掉，或已經不在那個頻道
+    private static bool IsMissing(Reply reply) => reply.Status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden;
 
     private Task<Reply> SendAsync(HttpMethod method, string path, string? json, bool authorized, CancellationToken ct) =>
         SendRawAsync(http, method, new Uri(Server, path), json, authorized ? Token : null, ct);

@@ -12,7 +12,17 @@ public class MattermostPluginTests
     [Fact] public void Description_PassesContractChecks() => PluginContractChecks.CheckDescription(new MattermostPlugin());
 
     [Fact] public void Fields_AreTheAgreedKeysInOrder() =>
-        Assert.Equal(["server", "account", "password", "notify", "threads", "quietChannels"], new MattermostPlugin().Fields.Select(f => f.Key));
+        Assert.Equal(["server", "account", "password", "notify", "threads", "quietChannels", "syncRead"], new MattermostPlugin().Fields.Select(f => f.Key));
+
+    // 預設關閉：同事升級之後，Mattermost 不會突然開始被改
+    [Fact] public void SyncRead_IsOffByDefault_AndSaysEarlierMessagesFollow()
+    {
+        var sync = new MattermostPlugin().Fields.Single(f => f.Key == "syncRead");
+        Assert.Equal("已讀狀態同步到 Mattermost", sync.Label);
+        Assert.Equal(FieldKind.Toggle, sync.Kind);
+        Assert.Empty(sync.Default);
+        Assert.Equal("在這裡標成已讀或未讀，Mattermost 上也跟著改。同一個頻道裡更早的訊息會一起變成已讀。", sync.Help);
+    }
 
     [Fact] public void Account_IsIdentityAndWarnsAboutOnlineStatus()
     {
@@ -21,8 +31,8 @@ public class MattermostPluginTests
         Assert.Equal("工具開著時，Mattermost 不會把你當成離線。手機推播設成只有離線時才推，就會收不到。", account.Help);
     }
 
-    // 送完整內文要主程式 0.3.0
-    [Fact] public void Info_NeedsHost030() => Assert.Equal(new Version(0, 3, 0), new MattermostPlugin().Info.MinimumHostVersion);
+    // 已讀同步要主程式 0.16.0
+    [Fact] public void Info_NeedsHost0160() => Assert.Equal(new Version(0, 16, 0), new MattermostPlugin().Info.MinimumHostVersion);
 
     // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，會被擋下來
     [Fact] public void Info_VersionIsTheOneInTheProjectFile()

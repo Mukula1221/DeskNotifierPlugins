@@ -30,16 +30,21 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     // 撤銷登入後舊連線可能不再推事件，沒事件就不會呼叫 REST、發現不了 token 失效，所以閒置這麼久就主動確認一次
     private static readonly TimeSpan IdleCheckAfter = TimeSpan.FromMinutes(5);
 
+    // 自己標成看過之後，主機馬上會推「頻道看過了」。這麼久都沒推，就不是那一次的了
+    private static readonly TimeSpan OwnReadPointLimit = TimeSpan.FromMinutes(1);
+
     // 補漏和即時都會收到同一則，處理過的不再處理
     private readonly HashSet<string> _handled = [];
     private readonly Dictionary<string, User> _users = [];
     private readonly Dictionary<string, int> _memberCounts = [];
     private readonly Dictionary<string, bool> _participated = [];
+    private readonly Dictionary<string, (long Until, DateTimeOffset SetAt)> _ownReadPoints = [];
 
     private IPluginContext _context = null!;
     private string _account = "";
     private string _password = "";
     private bool _threadRepliesEnabled;
+    private bool _syncRead;
     private HashSet<string> _quietChannels = [];
     private NotifyLevel _notifyLevel;
     private Checkpoint? _checkpoint;
@@ -56,6 +61,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         _account = context.Values.Text("account");
         _password = context.Values.Secret("password") ?? "";
         _threadRepliesEnabled = context.Values.Toggle("threads");
+        _syncRead = context.Values.Toggle("syncRead");
         _quietChannels = [.. context.Values.List("quietChannels")];
         _notifyLevel = NotifyLevels.Parse(context.Values.Text("notify"));
         _checkpoint = Checkpoint.TryParse(context.LoadCheckpoint());
@@ -167,10 +173,13 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     private async Task<ListenEnd> ListenAsync(CancellationToken ct)
     {
         // 補漏的時候也要一直讀，不然 VPN 斷線偵測會逾時，主機也可能因為送不出去而踢掉連線。收到的先放著，補完再處理
-        var queue = System.Threading.Channels.Channel.CreateUnbounded<ServerEvent>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<ServerEvent>(new UnboundedChannelOptions { SingleReader = true });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var streamToken = api.Token!;
         var pump = PumpAsync(streamToken, queue.Writer, stop.Token);
+
+        // 在工具標的已讀、未讀放進同一個佇列，和主機的事件照順序處理
+        var readChanges = _syncRead ? ForwardReadChangesAsync(queue.Writer, stop.Token) : Task.CompletedTask;
         try
         {
             var early = new List<ServerEvent>();
@@ -214,6 +223,25 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         {
             await stop.CancelAsync();
             await pump;
+            await readChanges;
+        }
+    }
+
+    private async Task ForwardReadChangesAsync(ChannelWriter<ServerEvent> writer, CancellationToken ct)
+    {
+        var reader = _context.ReadChanges;
+        try
+        {
+            while (await reader.WaitToReadAsync(ct))
+            {
+                var changes = new List<ReadChange>();
+                while (reader.TryRead(out var change)) changes.Add(change);
+                if (changes.Count > 0) writer.TryWrite(new ReadChangesArrived(changes));
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 這次連線結束了。還沒拿的留在 ReadChanges，下次連上再拿
         }
     }
 
@@ -342,8 +370,14 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
                 await HandlePostedAsync(posted, ct);
                 break;
             case ChannelsViewed viewed:
+            {
                 // 開了收合回覆時，回覆不出現在頻道裡，打開頻道不算看過回覆，要等 ThreadViewed（筆記第 5 題）
-                MarkViewed(u => viewed.ChannelTimes.TryGetValue(u.ChannelId, out var at) && u.CreateAt <= at && !(_collapsedThreads && u.RootId.Length > 0));
+                var times = WithOwnReadPoints(viewed.ChannelTimes);
+                MarkViewed(u => times.TryGetValue(u.ChannelId, out var at) && u.CreateAt <= at && !(_collapsedThreads && u.RootId.Length > 0));
+                break;
+            }
+            case ReadChangesArrived arrived:
+                await SyncReadAsync(arrived.Changes, ct);
                 break;
             case ThreadViewed thread:
                 MarkViewed(u => u.RootId == thread.RootId && u.CreateAt <= thread.Timestamp);
@@ -525,11 +559,122 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     {
         if (threads.TryGetValue(rootId, out var cached)) return cached;
 
-        // 私訊、群組私訊的討論串沒有團隊，主機不檢查團隊，傳第一個團隊即可（筆記第 3 題）
-        var teamId = _channels.TryGetValue(channelId, out var channel) && channel.TeamId.Length > 0 ? channel.TeamId : _teams.FirstOrDefault()?.Id ?? "";
+        var teamId = TeamOf(channelId);
         var state = teamId.Length > 0 ? await CallAsync(t => api.GetThreadAsync(teamId, rootId, t), ct) : null;
         threads[rootId] = state;
         return state;
+    }
+
+    // 私訊、群組私訊的討論串沒有團隊，主機不檢查團隊，傳第一個團隊即可（筆記第 3 題）
+    private string TeamOf(string channelId) =>
+        _channels.TryGetValue(channelId, out var channel) && channel.TeamId.Length > 0 ? channel.TeamId : _teams.FirstOrDefault()?.Id ?? "";
+
+    // 已讀同步的設計「Mattermost」。一則或一個頻道沒改成只寫 log，其他的照做，執行不中斷
+    private async Task SyncReadAsync(IReadOnlyList<ReadChange> changes, CancellationToken ct)
+    {
+        var posts = new Dictionary<string, UnreadEntry>();
+        foreach (var postId in changes.Select(c => c.ItemId).Distinct())
+        {
+            await TrySyncAsync(postId, async () =>
+            {
+                if (await FindPostAsync(postId, ct) is not { } post) return false;
+                posts[postId] = post;
+                return true;
+            }, ct);
+        }
+
+        var threads = new Dictionary<string, ThreadState?>();
+        var found = changes.Where(c => posts.ContainsKey(c.ItemId)).Select(c => (posts[c.ItemId], c.IsRead));
+        foreach (var target in ReadSync.Decide(found, _collapsedThreads))
+        {
+            await TrySyncAsync(target.Post.PostId, () => ApplyAsync(target, threads, ct), ct);
+        }
+    }
+
+    // 不認得的例外往上拋，才不會把程式的 bug 當成連線問題
+    private async Task TrySyncAsync(string postId, Func<Task<bool>> sync, CancellationToken ct)
+    {
+        try
+        {
+            if (!await sync()) _context.Log($"已讀狀態沒有同步到 Mattermost：訊息 {postId} 找不到或沒有權限");
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && (e is PluginUnreachableException || MattermostErrors.Describe(e) is not null))
+        {
+            _context.Log($"已讀狀態沒有同步到 Mattermost：{MattermostErrors.Describe(e) ?? e.Message}");
+        }
+    }
+
+    // 通知過、還沒讀的就在 checkpoint 裡，不用問主機
+    private async Task<UnreadEntry?> FindPostAsync(string postId, CancellationToken ct) =>
+        _checkpoint!.Unread.FirstOrDefault(u => u.PostId == postId)
+        ?? (await CallAsync(t => api.GetPostAsync(postId, t), ct) is { } post ? new UnreadEntry(post.Id, post.ChannelId, post.RootId, post.CreateAt) : null);
+
+    // 回傳 false 是主機找不到或不讓改。Mattermost 那邊已經是這個狀態就不動，不會把看到的時間往回拉，但還是算改好了
+    private async Task<bool> ApplyAsync(ReadTarget target, Dictionary<string, ThreadState?> threads, CancellationToken ct)
+    {
+        var post = target.Post;
+        bool done;
+        if (target.InThread)
+        {
+            var teamId = TeamOf(post.ChannelId);
+            if (teamId.Length == 0) return false;
+
+            var viewedAt = (await ThreadStateAsync(post.ChannelId, post.RootId, threads, ct))?.LastViewedAt;
+            done = (target.IsRead ? viewedAt >= post.CreateAt : viewedAt < post.CreateAt)
+                || (target.IsRead
+                    ? await CallAsync(t => api.SetThreadReadAsync(teamId, post.RootId, post.CreateAt, t), ct)
+                    : await CallAsync(t => api.SetThreadUnreadAsync(teamId, post.RootId, post.PostId, t), ct));
+        }
+        else
+        {
+            if (await CallAsync(t => api.GetMyChannelMemberAsync(post.ChannelId, t), ct) is not { } member) return false;
+
+            done = (target.IsRead ? member.LastViewedAt >= post.CreateAt : member.LastViewedAt < post.CreateAt)
+                || (target.IsRead ? await ViewChannelUpToAsync(post, ct) : await CallAsync(t => api.SetPostUnreadAsync(post.PostId, t), ct));
+        }
+
+        if (done) WatchAgain(target.MarkedUnread);
+        return done;
+    }
+
+    // 先標成看過，再從下一則設回未讀，頻道就停在這一則
+    private async Task<bool> ViewChannelUpToAsync(UnreadEntry post, CancellationToken ct)
+    {
+        var next = await CallAsync(t => api.GetPostAfterAsync(post.ChannelId, post.PostId, _collapsedThreads, t), ct);
+        if (!await CallAsync(t => api.ViewChannelAsync(post.ChannelId, t), ct)) return false;
+        if (next is null) return true;
+        if (!await CallAsync(t => api.SetPostUnreadAsync(next.Id, t), ct)) return false;
+
+        // 主機接著推「頻道看過了」，時間是現在。那次改用這一則的時間，後面那則的通知才不會跟著變已讀
+        _ownReadPoints[post.ChannelId] = (post.CreateAt, time.GetUtcNow());
+        return true;
+    }
+
+    // 只用一次
+    private IReadOnlyDictionary<string, long> WithOwnReadPoints(IReadOnlyDictionary<string, long> times)
+    {
+        if (_ownReadPoints.Count == 0) return times;
+
+        var result = new Dictionary<string, long>(times);
+        foreach (var (channelId, at) in times)
+        {
+            if (_ownReadPoints.Remove(channelId, out var own) && time.GetUtcNow() - own.SetAt < OwnReadPointLimit)
+            {
+                result[channelId] = Math.Min(at, own.Until);
+            }
+        }
+
+        return result;
+    }
+
+    // 標成未讀的放回「通知過、還沒讀」的清單，之後在網頁看過，工具會跟著變已讀
+    private void WatchAgain(IReadOnlyList<UnreadEntry> posts)
+    {
+        var added = posts.Where(p => _checkpoint!.Unread.All(u => u.PostId != p.PostId)).ToList();
+        if (added.Count == 0) return;
+
+        foreach (var post in added) _checkpoint = _checkpoint!.WithUnread(post);
+        _context.SaveCheckpoint(_checkpoint!.Serialize());
     }
 
     private async Task<int> MemberCountAsync(string channelId, CancellationToken ct)
