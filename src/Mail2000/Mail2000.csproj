@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- 沒有設 AssemblyName：打包指令要求專案名稱等於主檔名稱，所以編出來是 Mail2000.dll -->
     <RootNamespace>DeskNotifier.Plugins.Mail2000</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>1.0.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MailKit" />

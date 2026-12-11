@@ -63,13 +63,14 @@ public class Mail2000PluginTests
         Assert.Equal(new Version(0, 16, 0), info.MinimumHostVersion);
     }
 
-    // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，會被擋下來
+    // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，所以要確認 .csproj 真的有寫，不能只比版本號
     [Fact]
     public void Info_VersionIsTheOneInTheProjectFile()
     {
         var version = new Mail2000Plugin().Info.Version;
-        Assert.Equal(ProjectVersion.Of("Mail2000"), version);
-        Assert.NotEqual(new Version(1, 0, 0), version);
+        var written = ProjectVersion.Of("Mail2000");
+        Assert.NotNull(written);
+        Assert.Equal(written, version);
         Assert.Equal(-1, version.Revision);
     }
 
