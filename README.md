@@ -13,6 +13,14 @@ Deskkit/
   desk-notifier-plugins/
 ```
 
+GitHub 上的名稱和資料夾名稱不一樣，下載時要指定資料夾：
+
+```bash
+git clone https://github.com/Mukula1221/DeskKit.git deskkit
+git clone https://github.com/Mukula1221/DeskNotifier.git desk-notifier
+git clone https://github.com/Mukula1221/DeskNotifierPlugins.git desk-notifier-plugins
+```
+
 少了其中一個，編譯一開始就會停下來，並說缺哪一個。
 
 ## 測試

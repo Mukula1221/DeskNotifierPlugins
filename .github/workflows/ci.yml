@@ -40,10 +40,10 @@ jobs:
       - name: 取得 desk-notifier 和 deskkit
         shell: bash
         run: |
-          git clone --quiet --depth 1 https://github.com/Mukula1221/desk-notifier.git ../desk-notifier
+          git clone --quiet --depth 1 https://github.com/Mukula1221/DeskNotifier.git ../desk-notifier
           echo "desk-notifier $(git -C ../desk-notifier rev-parse HEAD)"
           version=$(sed -n 's:.*<DeskKitVersion>\(.*\)</DeskKitVersion>.*:\1:p' ../desk-notifier/Directory.Build.props)
-          if ! git clone --quiet --depth 1 --branch "v${version}" https://github.com/Mukula1221/deskkit.git ../deskkit; then
+          if ! git clone --quiet --depth 1 --branch "v${version}" https://github.com/Mukula1221/DeskKit.git ../deskkit; then
             echo "deskkit 還沒有 v${version} 這個標籤。先在 deskkit 打標籤推上去，或改 desk-notifier 的 DeskKitVersion。"
             exit 1
           fi
