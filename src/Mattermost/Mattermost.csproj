@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- 沒有設 AssemblyName：打包指令要求專案名稱等於主檔名稱，所以編出來是 Mattermost.dll -->
     <RootNamespace>DeskNotifier.Plugins.Mattermost</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
