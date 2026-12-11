@@ -87,7 +87,8 @@ Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Ma
 - 第一次發布、GitHub 上還沒有任何 Release 時，加 `--first`：`./release.ps1 plugins --first`。
 - 版本沒變的插件，沿用目前已發布的插件檔。版本變大的插件，`CHANGELOG.md` 一定要有那一版的段落。
 - 要從插件索引拿掉一個插件時，加 `--drop <識別碼>`，例如 `./release.ps1 plugins --drop mail2000`。
-- 做好的檔案放在 `artifacts\releases\release-{序號}`，先上傳成 Release 草稿，同事還看不到。接著問「要把 release-{序號} 改成正式版嗎？」，打 `y` 才改成正式。最後重新下載一次，確認 GitHub 上的插件索引和插件檔都對，印出「release-{序號} 發布好了：…」才算完成。
+- Release 的標籤是發布那天的日期，例如 `2026.12.11`，同一天第二次起加 `.2`、`.3`。
+- 做好的檔案放在 `artifacts\releases\{標籤}`，先上傳成 Release 草稿，同事還看不到。接著問「要把 {標籤} 改成正式版嗎？」，打 `y` 才改成正式。最後重新下載一次，確認 GitHub 上的插件索引和插件檔都對，印出「{標籤} 發布好了：…」才算完成。
 - 任何一步失敗就停下來，印出要跑哪幾行才能重來。
 
 金鑰怎麼產生、公鑰要貼到哪裡，看 desk-notifier 的 `docs/writing-plugins.md`「發布到插件索引」。
