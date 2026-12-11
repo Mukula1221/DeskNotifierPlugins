@@ -109,6 +109,26 @@ internal sealed class FakeMailbox
         }
     }
 
+    public bool IsSeen(string folder, uint uid)
+    {
+        lock (_gate) return Find(folder)!.Mails.Single(m => m.Uid == uid).IsSeen;
+    }
+
+    // 和 IMAP 一樣：資料夾不在、打不開，或重建過（UIDVALIDITY 不一樣）就不改
+    public bool SetSeen(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool isSeen)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { CanOpen: true, IsBroken: false } target || target.Validity != uidValidity) return false;
+            for (var i = 0; i < target.Mails.Count; i++)
+            {
+                if (uids.Contains(target.Mails[i].Uid)) target.Mails[i] = target.Mails[i] with { IsSeen = isSeen };
+            }
+
+            return true;
+        }
+    }
+
     public void SetFlags(string folder, uint uid, bool isSeen = false, bool isDeleted = false)
     {
         lock (_gate)
@@ -268,6 +288,12 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
     {
         await EnterAsync("FetchText", $"{folder} {uid} {maxBytes}", ct);
         return mailbox.FetchText(folder, uid, maxBytes);
+    }
+
+    public async Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct)
+    {
+        await EnterAsync("SetSeen", $"{folder} {uidValidity} {string.Join(",", uids)} {seen}", ct);
+        return mailbox.SetSeen(folder, uidValidity, uids, seen);
     }
 
     public Task SignOutAsync(CancellationToken ct)

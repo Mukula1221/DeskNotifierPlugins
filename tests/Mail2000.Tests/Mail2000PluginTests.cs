@@ -12,7 +12,7 @@ public class Mail2000PluginTests
     public void Fields_MatchTheDesign()
     {
         var fields = new Mail2000Plugin().Fields;
-        Assert.Equal(["server", "account", "password", "interval", "skipFolders"], fields.Select(f => f.Key));
+        Assert.Equal(["server", "account", "password", "interval", "skipFolders", "syncRead"], fields.Select(f => f.Key));
 
         var server = fields[0];
         Assert.Equal("信箱網址", server.Label);
@@ -45,6 +45,12 @@ public class Mail2000PluginTests
         Assert.Equal(FieldKind.MultiChoice, skip.Kind);
         Assert.True(skip.LoadsChoices);
         Assert.False(skip.IsRequired);
+
+        // 預設關閉：同事升級之後，信箱不會突然開始被改
+        var sync = fields[5];
+        Assert.Equal("已讀狀態同步到 Mail2000", sync.Label);
+        Assert.Equal(FieldKind.Toggle, sync.Kind);
+        Assert.Empty(sync.Default);
     }
 
     [Fact]
@@ -54,7 +60,7 @@ public class Mail2000PluginTests
         Assert.Equal("mail2000", info.Id);
         Assert.Equal("Mail2000", info.Name);
         Assert.Equal("收件夾和你自己建的資料夾有新信時跳通知。", info.Description);
-        Assert.Equal(new Version(0, 3, 0), info.MinimumHostVersion);
+        Assert.Equal(new Version(0, 16, 0), info.MinimumHostVersion);
     }
 
     // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，會被擋下來
@@ -125,6 +131,90 @@ public class Mail2000PluginTests
     }
 
     private static int Count(RecordingContext context, string name) => context.Calls.Count(c => c == name || c.StartsWith($"{name} "));
+
+    private static FieldValues SyncValues() => new(
+        new Dictionary<string, string>
+        {
+            ["server"] = "https://mail.example.com/webmail", ["account"] = "ming@example.com", ["interval"] = "1", ["skipFolders"] = "[]",
+            ["syncRead"] = "true",
+        },
+        key => key == "password" ? Password : null);
+
+    private static async Task WaitUntilAsync(Func<bool> isEnough)
+    {
+        var giveUp = DateTime.UtcNow.AddSeconds(10);
+        while (!isEnough())
+        {
+            if (DateTime.UtcNow > giveUp) throw new TimeoutException("等了 10 秒還沒有等到");
+            await Task.Delay(20);
+        }
+    }
+
+    [Fact]
+    public async Task SyncRead_On_ChangesTheSeenFlag_AndWatchesUnreadAgain()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(SyncValues());
+        var (running, stop) = await StartAsync(plugin, context);
+        var uid = mailbox.Deliver("INBOX", time.GetUtcNow().AddMinutes(1));
+        await AdvanceUntilAsync(time, () => Count(context, "Publish") == 1);
+        var id = Assert.Single(context.Items).Id;
+
+        context.AddReadChange(new ReadChange("看不懂的編號", true));
+        context.AddReadChange(new ReadChange(id, true));
+        await WaitUntilAsync(() => mailbox.IsSeen("INBOX", uid));
+
+        // 下一輪看到已讀記號，收回。工具那邊本來就是已讀
+        await AdvanceUntilAsync(time, () => Count(context, "MarkRead") == 1);
+
+        context.AddReadChange(new ReadChange(id, false));
+        await WaitUntilAsync(() => !mailbox.IsSeen("INBOX", uid));
+
+        // 放回「通知過、還沒讀」的清單，之後在網頁讀過，工具會再收到
+        mailbox.SetFlags("INBOX", uid, isSeen: true);
+        await AdvanceUntilAsync(time, () => Count(context, "MarkRead") == 2);
+        await StopAsync(running, stop);
+
+        Assert.Contains($"1 SetSeen INBOX 1 {uid} True", mailbox.Calls);
+        Assert.Contains($"1 SetSeen INBOX 1 {uid} False", mailbox.Calls);
+        Assert.DoesNotContain(context.Calls, c => c.Contains("沒有同步到來源", StringComparison.Ordinal));
+        PluginContractChecks.CheckCalls(context);
+    }
+
+    [Fact]
+    public async Task SyncRead_Off_LeavesTheMailboxAlone()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(Values());
+        var (running, stop) = await StartAsync(plugin, context);
+        var uid = mailbox.Deliver("INBOX", time.GetUtcNow().AddMinutes(1));
+        await AdvanceUntilAsync(time, () => Count(context, "Publish") == 1);
+
+        context.AddReadChange(new ReadChange(context.Items[0].Id, true));
+        var polls = mailbox.Calls.Count(c => c.EndsWith(" ListFolders", StringComparison.Ordinal));
+        await AdvanceUntilAsync(time, () => mailbox.Calls.Count(c => c.EndsWith(" ListFolders", StringComparison.Ordinal)) > polls);
+        await StopAsync(running, stop);
+
+        Assert.DoesNotContain(mailbox.Calls, c => c.Contains("SetSeen", StringComparison.Ordinal));
+        Assert.False(mailbox.IsSeen("INBOX", uid));
+    }
+
+    [Fact]
+    public async Task SyncRead_FolderRebuilt_OnlyLogs()
+    {
+        var (mailbox, time, plugin) = Create();
+        var context = new RecordingContext(SyncValues());
+        var (running, stop) = await StartAsync(plugin, context);
+        var uid = mailbox.Deliver("INBOX", time.GetUtcNow().AddMinutes(1));
+        await AdvanceUntilAsync(time, () => Count(context, "Publish") == 1);
+
+        mailbox.SetValidity("INBOX", 2);
+        context.AddReadChange(new ReadChange(context.Items[0].Id, true));
+        await context.WaitForAsync(c => c.Contains("Log INBOX：資料夾重建過或打不開，1 封信的已讀狀態沒有同步"));
+        await StopAsync(running, stop);
+
+        Assert.False(mailbox.IsSeen("INBOX", uid));
+    }
 
     [Fact]
     public async Task TwoPolls_SignInOnce()

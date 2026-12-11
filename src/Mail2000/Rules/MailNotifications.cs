@@ -59,4 +59,12 @@ internal sealed record TrackedMail(string Folder, uint UidValidity, uint Uid)
 {
     // 資料夾名稱放最後：前兩段是數字，資料夾名稱裡有冒號也不會和別的信撞在一起。不放主旨和寄件人
     public string Id => $"{UidValidity}:{Uid}:{Folder}";
+
+    /// <summary>從 <see cref="Id"/> 讀回來。格式不對就是 null。</summary>
+    public static TrackedMail? TryParse(string? id) =>
+        id?.Split(':', 3) is [var validity, var uid, { Length: > 0 } folder]
+        && uint.TryParse(validity, NumberStyles.None, CultureInfo.InvariantCulture, out var v)
+        && uint.TryParse(uid, NumberStyles.None, CultureInfo.InvariantCulture, out var u)
+            ? new TrackedMail(folder, v, u)
+            : null;
 }

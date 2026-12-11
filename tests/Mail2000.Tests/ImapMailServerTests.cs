@@ -113,6 +113,25 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.Contains(_server.Commands, c => c.StartsWith("UID FETCH 100:* ", StringComparison.Ordinal));
     }
 
+    // 改完馬上關掉資料夾，之後讀信又是用唯讀（EXAMINE）打開
+    [Fact]
+    public async Task SetSeen_SelectsStoresAndCloses()
+    {
+        _server.AddFolder("INBOX").Add(new FakeMail(5), new FakeMail(6));
+        var client = await SignedInAsync();
+
+        Assert.True(await client.SetSeenAsync("INBOX", 1, [5, 6], true, Ct));
+        Assert.True(await client.SetSeenAsync("INBOX", 1, [6], false, Ct));
+        Assert.False(await client.SetSeenAsync("INBOX", 2, [5], true, Ct));
+        await client.GetStatesAsync("INBOX", [5], Ct);
+
+        var commands = _server.Commands.ToList();
+        Assert.Contains(@"UID STORE 5:6 +FLAGS.SILENT (\Seen)", commands);
+        Assert.Contains(@"UID STORE 6 -FLAGS.SILENT (\Seen)", commands);
+        Assert.Equal(2, commands.Count(c => c.StartsWith("UID STORE ", StringComparison.Ordinal)));
+        Assert.True(commands.FindLastIndex(c => c.StartsWith("EXAMINE ", StringComparison.Ordinal)) > commands.FindLastIndex(c => c.StartsWith("SELECT ", StringComparison.Ordinal)));
+    }
+
     // 公司公告信的主旨直接放 big5 的 byte，沒有用 =?big5?B?...?= 標明。MailKit 會當成 iso-8859-1，變成「¡iMIS¤½§i¡j」
     [Fact]
     public async Task FetchNew_ReadsUndeclaredBig5SubjectAndSenderName()

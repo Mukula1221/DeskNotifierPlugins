@@ -26,7 +26,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "mail2000", "Mail2000", "收件夾和你自己建的資料夾有新信時跳通知。",
-        OwnVersion.Of(typeof(Mail2000Plugin)), new Version(0, 3, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
+        OwnVersion.Of(typeof(Mail2000Plugin)), new Version(0, 16, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =
@@ -40,6 +40,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
             Choices = [new("1", "每 1 分鐘"), new("5", "每 5 分鐘")],
         },
         new("skipFolders", "不用跳通知的資料夾", FieldKind.MultiChoice) { LoadsChoices = true },
+        new("syncRead", "已讀狀態同步到 Mail2000", FieldKind.Toggle),
     ];
 
     /// <inheritdoc />
@@ -87,6 +88,12 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
             throw translated;
         }
     }
+
+    // 沿用查詢時的連線。開關關著就不碰信箱（已讀同步的設計）
+    protected override Task<string> SyncReadAsync(PollRequest request, IReadOnlyList<ReadChange> changes, CancellationToken ct) =>
+        request.Values.Toggle("syncRead") && request.Session is IMailServer server
+            ? new ReadSync(server, request.Log).ApplyAsync(request.Checkpoint!, changes, ct)
+            : Task.FromResult(request.Checkpoint!);
 
     /// <inheritdoc />
     public override async Task<IReadOnlyList<FieldChoice>> LoadChoicesAsync(string fieldKey, FieldValues values, CancellationToken ct)

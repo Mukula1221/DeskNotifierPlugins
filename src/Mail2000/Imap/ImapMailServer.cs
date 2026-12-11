@@ -337,6 +337,35 @@ internal sealed class ImapMailServer : IMailServer
         }
     }
 
+    public async Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct)
+    {
+        IMailFolder target;
+        try
+        {
+            target = await _client.GetFolderAsync(folder, ct);
+            if (target.IsOpen) await target.CloseAsync(expunge: false, ct);
+            await target.OpenAsync(FolderAccess.ReadWrite, ct);
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (target.UidValidity != uidValidity) return false;
+
+            var request = new StoreFlagsRequest(seen ? StoreAction.Add : StoreAction.Remove, MessageFlags.Seen) { Silent = true };
+            await target.StoreAsync([.. uids.Select(uid => new UniqueId(uid))], request, ct);
+            return true;
+        }
+        finally
+        {
+            // 平常都用唯讀打開，改完馬上關掉，之後讀信才不會用到可寫入的資料夾
+            if (target.IsOpen) await target.CloseAsync(expunge: false, ct);
+        }
+    }
+
     // 只關連線，不送 LOGOUT：主機沒回應時不能卡住
     public void Dispose() => _client.Dispose();
 

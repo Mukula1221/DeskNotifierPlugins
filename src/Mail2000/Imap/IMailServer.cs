@@ -21,6 +21,9 @@ internal interface IMailServer : IDisposable
     // 抓文字段落的前 maxBytes 個 bytes，解碼成文字，不會把信標成已讀。主機不給這封時回傳 null
     Task<FetchedText?> FetchTextAsync(string folder, uint uid, MailTextPart part, int maxBytes, CancellationToken ct);
 
+    // 加上或拿掉已讀記號。資料夾打不開，或 UIDVALIDITY 和 uidValidity 不一樣（重建過）時不改，回傳 false
+    Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct);
+
     // 送 LOGOUT 再關連線，最多等 5 秒，失敗不丟例外。只有「載入清單」用；Session 的連線不登出，直接 Dispose
     Task SignOutAsync(CancellationToken ct);
 }
