@@ -198,4 +198,57 @@ public partial class MattermostRunnerTests
 
         Assert.False(run.Running.IsCompleted);
     }
+
+    // 第一條連線不送 Hello，標的已讀拿進佇列之後才讓連線結束，這時已讀變動一定還沒處理
+    private static async Task<Harness> ChangeWaitingBeforeHelloAsync()
+    {
+        var run = new Harness();
+        run.Api.Members.Add(new ChannelMember("d1", T, false, ""));
+        run.Api.Posts.Add(PostOf("p2", "d1", T + 2000));
+        run.Events.OnConnect = n => n == 0 ? [] : [new Hello()];
+        run.Start(values: Values(syncRead: true));
+        run.Context.AddReadChange(new ReadChange("p2", true));
+        await UntilAsync(() => run.Context.ReadChanges.Count == 0);
+        return run;
+    }
+
+    [Fact]
+    public async Task ReadChange_WaitingWhenSignedInAgain_IsAppliedOnceAfterReconnect()
+    {
+        await using var run = await ChangeWaitingBeforeHelloAsync();
+
+        run.Events.Push(new Unauthorized());
+        await UntilAsync(() => ChangesIn(run.Api).Length > 0);
+        await run.SettleAsync();
+
+        Assert.Equal(["ViewChannel d1"], ChangesIn(run.Api));
+        Assert.Equal(2, run.Api.SignInCount);
+    }
+
+    [Fact]
+    public async Task ReadChange_WaitingWhenRunStops_IsAppliedByNextRun()
+    {
+        await using var run = await ChangeWaitingBeforeHelloAsync();
+        await run.StopAsync();
+
+        run.Start(values: Values(syncRead: true));
+        await UntilAsync(() => ChangesIn(run.Api).Length > 0);
+        await run.SettleAsync();
+
+        Assert.Equal(["ViewChannel d1"], ChangesIn(run.Api));
+    }
+
+    [Fact]
+    public async Task ReadChange_WaitingWhenSyncTurnedOff_IsDropped()
+    {
+        await using var run = await ChangeWaitingBeforeHelloAsync();
+        await run.StopAsync();
+        await run.StartCaughtUpAsync(values: Values(syncRead: false));
+        await run.StopAsync();
+
+        await run.StartCaughtUpAsync(values: Values(syncRead: true));
+        await run.SettleAsync();
+
+        Assert.Empty(ChangesIn(run.Api));
+    }
 }

@@ -1067,7 +1067,7 @@ public partial class MattermostRunnerTests
     /// <summary>一次執行的假主機、假事件和收結果的 context。</summary>
     private sealed class Harness : IAsyncDisposable
     {
-        private readonly CancellationTokenSource _stop = new();
+        private CancellationTokenSource _stop = new();
         private int _sentinel;
 
         public Harness() => Api.Users["u2"] = new User("u2", "hua", "華", "陳", "");
@@ -1078,6 +1078,9 @@ public partial class MattermostRunnerTests
 
         public TokenCache Tokens { get; } = new();
 
+        // 和 MattermostPlugin 一樣跨執行沿用
+        public UnsyncedReadChanges Unsynced { get; } = new();
+
         public FakeTimeProvider Time { get; } = new(Now);
 
         public RecordingContext Context { get; private set; } = null!;
@@ -1086,8 +1089,15 @@ public partial class MattermostRunnerTests
 
         public void Start(string? checkpoint = null, FieldValues? values = null)
         {
+            // StopAsync 之後再 Start 是下一次執行
+            if (_stop.IsCancellationRequested)
+            {
+                _stop.Dispose();
+                _stop = new();
+            }
+
             Context = new RecordingContext(values ?? Values(), checkpoint);
-            var runner = new MattermostRunner(Api, Events, Tokens, Time);
+            var runner = new MattermostRunner(Api, Events, Tokens, Time, Unsynced);
             Running = Task.Run(() => runner.RunAsync(Context, _stop.Token));
         }
 

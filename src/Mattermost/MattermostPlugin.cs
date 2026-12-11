@@ -16,6 +16,9 @@ public sealed class MattermostPlugin : INotifierPlugin
     // 跨 RunAsync 沿用，斷線、睡醒重新執行時才不用重新登入（設計文件第 8 節）。「測試連線」不用這份
     private readonly TokenCache _tokens = new();
 
+    // 也跨 RunAsync 沿用，斷線那一刻還沒同步的已讀變動，下次連上接著做
+    private readonly UnsyncedReadChanges _unsynced = new();
+
     /// <summary>主程式建立插件時不會給參數，所以一定要有這一個。</summary>
     public MattermostPlugin() : this(CreateHandler, new WebSocketEventStream(), TimeProvider.System)
     {
@@ -73,7 +76,7 @@ public sealed class MattermostPlugin : INotifierPlugin
     public async Task RunAsync(IPluginContext context, CancellationToken ct)
     {
         using var api = await MattermostApiFactory.ConnectAsync(context.Values.Url("server"), _createHandler(), ct);
-        await new MattermostRunner(api, _events, _tokens, _time).RunAsync(context, ct);
+        await new MattermostRunner(api, _events, _tokens, _time, _unsynced).RunAsync(context, ct);
     }
 
     // 不跟著轉址，不然密碼會被送到使用者沒輸入過的網址

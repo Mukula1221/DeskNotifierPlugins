@@ -14,7 +14,7 @@ namespace DeskNotifier.Plugins.Mattermost;
 /// 一次 <c>RunAsync</c> 要做的事：登入、連即時事件、補漏、即時跳通知、在網頁看過就收回、停止時登出。順序見設計文件第 8 節。
 /// 一個物件只給一次執行用，所以這次執行的狀態直接放在欄位。
 /// </summary>
-internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, TokenCache tokens, TimeProvider time)
+internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, TokenCache tokens, TimeProvider time, UnsyncedReadChanges? unsynced = null)
 {
     private const string Rejected401 = "主機拒絕了要求（HTTP 401）";
 
@@ -39,6 +39,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     private readonly Dictionary<string, int> _memberCounts = [];
     private readonly Dictionary<string, bool> _participated = [];
     private readonly Dictionary<string, (long Until, DateTimeOffset SetAt)> _ownReadPoints = [];
+    private readonly UnsyncedReadChanges _unsynced = unsynced ?? new();
 
     private IPluginContext _context = null!;
     private string _account = "";
@@ -62,6 +63,8 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         _password = context.Values.Secret("password") ?? "";
         _threadRepliesEnabled = context.Values.Toggle("threads");
         _syncRead = context.Values.Toggle("syncRead");
+        // 關掉之後再打開，不能把關掉前留下的同步出去
+        if (!_syncRead) _unsynced.Clear();
         _quietChannels = [.. context.Values.List("quietChannels")];
         _notifyLevel = NotifyLevels.Parse(context.Values.Text("notify"));
         _checkpoint = Checkpoint.TryParse(context.LoadCheckpoint());
@@ -174,15 +177,20 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     {
         // 補漏的時候也要一直讀，不然 VPN 斷線偵測會逾時，主機也可能因為送不出去而踢掉連線。收到的先放著，補完再處理
         var queue = System.Threading.Channels.Channel.CreateUnbounded<ServerEvent>(new UnboundedChannelOptions { SingleReader = true });
+
+        // 上一次連線沒處理到的已讀變動比這次收到的都早，排在最前面
+        if (_syncRead && _unsynced.TakeAll() is { Count: > 0 } left) queue.Writer.TryWrite(new ReadChangesArrived(left));
+
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var streamToken = api.Token!;
         var pump = PumpAsync(streamToken, queue.Writer, stop.Token);
 
         // 在工具標的已讀、未讀放進同一個佇列，和主機的事件照順序處理
         var readChanges = _syncRead ? ForwardReadChangesAsync(queue.Writer, stop.Token) : Task.CompletedTask;
+        var early = new List<ServerEvent>();
+        var earlyHandled = 0;
         try
         {
-            var early = new List<ServerEvent>();
             while (true)
             {
                 var next = await queue.Reader.ReadAsync(ct);
@@ -196,11 +204,11 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             await CatchUpAsync(ct);
 
             // CallAsync 重新登入只換了 REST 的 token。主機撤銷舊登入後，舊連線可能不斷線、只是不再推事件（未查證），所以要用新的 token 重連
-            // 佇列裡還沒處理的直接丟掉：重連後的補漏會找回來，已經處理過的有 _handled 擋
+            // 佇列裡還沒處理的主機事件直接丟掉：重連後的補漏會找回來，已經處理過的有 _handled 擋。已讀變動補漏找不回來，結束時另外留著
             if (api.Token != streamToken) return ListenEnd.SignedInAgain;
-            foreach (var serverEvent in early)
+            while (earlyHandled < early.Count)
             {
-                await HandleAsync(serverEvent, ct);
+                await HandleAsync(early[earlyHandled++], ct);
                 if (api.Token != streamToken) return ListenEnd.SignedInAgain;
             }
 
@@ -224,7 +232,16 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
             await stop.CancelAsync();
             await pump;
             await readChanges;
+            KeepUnhandledReadChanges(early.Skip(earlyHandled), queue.Reader);
         }
+    }
+
+    // 正在處理的那一批算處理過，不然同一批一直讓連線失敗，就會一直重來
+    private void KeepUnhandledReadChanges(IEnumerable<ServerEvent> notHandled, ChannelReader<ServerEvent> queue)
+    {
+        var left = notHandled.ToList();
+        while (queue.TryRead(out var next)) left.Add(next);
+        _unsynced.Keep(left.OfType<ReadChangesArrived>().SelectMany(arrived => arrived.Changes));
     }
 
     private async Task ForwardReadChangesAsync(ChannelWriter<ServerEvent> writer, CancellationToken ct)
