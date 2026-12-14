@@ -7,13 +7,17 @@ on:
     branches: ['**']
   # fork 來的 PR 只有讀取權限，也拿不到 secret。不要改成 pull_request_target，那會讓別人的程式碼拿到寫入權限
   pull_request:
+  # 每天跑一次，不打包。沒有人改程式的時候，用到的套件也可能公布新的漏洞，編譯就會失敗。
+  # GitHub 只在預設分支跑，而且公開的 repo 60 天沒有活動會自動停掉，要到 Actions 頁面重新打開
+  schedule:
+    - cron: "57 3 * * *"
 
 permissions:
   contents: read
 
-# 同一個分支連推好幾次時，只跑最後一次
+# 同一個分支連推好幾次時，只跑最後一次。每天的檢查另外算，才不會停掉剛推上去的那次
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -69,19 +73,19 @@ jobs:
 
       # 打包時會載入插件檢查介紹和設定欄位，不合規定就失敗
       - name: 打包插件
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.event_name != 'schedule'
         shell: bash
         run: |
           dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mail2000/Mail2000.csproj --output artifacts
           dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mattermost/Mattermost.csproj --output artifacts
 
       # archive: false 直接上傳檔案本身，下載下來就能裝。一次只能傳一個檔，檔名有版本號，所以用萬用字元各抓一個
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: artifacts/Mail2000-*.dnplugin
           archive: false
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: artifacts/Mattermost-*.dnplugin
