@@ -1,19 +1,8 @@
-# 星期一到五每天檢查有沒有新版，有就開 PR。CI 過了再由人決定要不要合併
+# 星期一到五每天檢查 GitHub Actions 有沒有新版，有就開 PR。CI 過了再由人決定要不要合併。
+# 不要加 nuget：Dependabot 只抓這一個 repo，旁邊沒有 desk-notifier 和 deskkit，專案打不開。它會顯示成功，但是什麼都沒查。
+# 套件的漏洞由每天的 CI 檢查
 version: 2
 updates:
-  # 版本寫在最上層的 Directory.Packages.props
-  - package-ecosystem: nuget
-    directory: /
-    schedule:
-      interval: daily
-    open-pull-requests-limit: 3
-    groups:
-      # 這幾個的版本要一樣，所以放在同一個 PR
-      tests:
-        patterns:
-          - "xunit*"
-          - "Microsoft.NET.Test.Sdk"
-
   - package-ecosystem: github-actions
     directory: /
     schedule:
