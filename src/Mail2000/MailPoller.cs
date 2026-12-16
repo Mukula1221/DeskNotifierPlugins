@@ -127,7 +127,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
         var contents = await LoadContentsAsync([.. found.Select(f => f.Tracked)], ct);
         var sorted = found
-            .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = MailNotifications.WithContent(f.Item, content) } : f)
+            .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = MailNotifications.WithContent(f.Item, content.Content, content.PlainText) } : f)
             .OrderBy(f => f.ReceivedAt)
             .ToList();
 
@@ -140,9 +140,9 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     }
 
     // 只抓要跳的信。抓不到或轉不出來的那一封不帶內文，其他照常
-    private async Task<Dictionary<string, MessageContent>> LoadContentsAsync(IReadOnlyList<TrackedMail> mails, CancellationToken ct)
+    private async Task<Dictionary<string, MailBody>> LoadContentsAsync(IReadOnlyList<TrackedMail> mails, CancellationToken ct)
     {
-        var contents = new Dictionary<string, MessageContent>();
+        var contents = new Dictionary<string, MailBody>();
         var maxBytes = mails.Count <= MailContent.ManyMails ? MailContent.NormalBytes : MailContent.CatchUpBytes;
         var (used, unreadable, unconvertible) = (0L, 0, 0);
         foreach (var group in mails.GroupBy(m => m.Folder))

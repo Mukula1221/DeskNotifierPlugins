@@ -4,6 +4,9 @@ using MimeKit.Text;
 
 namespace DeskNotifier.Plugins.Mail2000.Rules;
 
+/// <param name="PlainText">清單那一行和系統通知用的文字。HTML 的信是轉換時一起產生的純文字，不是 Markdown 原文。</param>
+internal sealed record MailBody(MessageContent Content, string PlainText);
+
 /// <summary>閱讀畫面看的信件內文：文字段落的開頭和附件清單。</summary>
 internal static class MailContent
 {
@@ -20,20 +23,50 @@ internal static class MailContent
     /// <summary>沒有文字也沒有附件時回傳 null。</summary>
     /// <param name="text">抓到的文字段落。沒有文字段落時是 null。</param>
     /// <exception cref="FormatException">HTML 轉不成文字，例如巢狀太深。</exception>
-    public static MessageContent? Create(MailStructure structure, FetchedText? text)
+    public static MailBody? Create(MailStructure structure, FetchedText? text)
     {
-        var body = text is null || structure.Text is not { } part ? "" : part.IsHtml ? HtmlToText(text.Text) : text.Text;
+        var (body, plainText, format, isCut) = ("", "", ContentFormat.PlainText, false);
+        if (text is not null && structure.Text is { IsHtml: true })
+        {
+            if (TryMarkdown(text.Text) is { } converted)
+            {
+                (body, plainText, format, isCut) = (converted.Markdown, converted.PlainText, ContentFormat.Markdown, converted.IsTruncated);
+            }
+            else
+            {
+                var plain = HtmlToPlainText(text.Text);
+                (body, plainText) = (plain, plain);
+            }
+        }
+        else if (text is not null && structure.Text is not null)
+        {
+            (body, plainText) = (text.Text, text.Text);
+        }
         if (string.IsNullOrWhiteSpace(body) && structure.Attachments.Count == 0) return null;
 
-        return new MessageContent(body, ContentFormat.PlainText)
+        var content = new MessageContent(body, format)
         {
             Attachments = [.. structure.Attachments.Select(a => new ContentAttachment(a.Name, a.Size))],
-            IsTruncated = text is not null && structure.Text!.Octets > text.Bytes,
+            IsTruncated = isCut || (text is not null && structure.Text!.Octets > text.Bytes),
         };
+        return new MailBody(content, plainText);
+    }
+
+    // Markdown 的轉換只收 256 層巢狀，MimeKit 的 HtmlToText 收到 4096 層。介於中間的信照 1.0.0 顯示純文字
+    private static ConvertedHtml? TryMarkdown(string html)
+    {
+        try
+        {
+            return HtmlToMarkdown.Convert(html);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     // 連結寫成「文字 (網址)」，閱讀畫面會把網址變成連結。圖片只留替代文字，不會去抓
-    private static string HtmlToText(string html) => new HtmlToText
+    private static string HtmlToPlainText(string html) => new HtmlToText
     {
         OutputLinkUrls = true,
         OutputImageAltText = true,

@@ -28,15 +28,16 @@ internal static class MailNotifications
     /// 帶上閱讀畫面的內容，內文第二行放信件內文的開頭。沒有內文時放第一個附件的名稱，例如「報價單.pdf +2」。
     /// 兩個都沒有就只有主旨那一行。
     /// </summary>
-    public static NotificationItem WithContent(NotificationItem item, MessageContent content)
+    /// <param name="plainText">內文的純文字。Markdown 的內文不能直接放，不然清單那一行會看到 ** 和網址。</param>
+    public static NotificationItem WithContent(NotificationItem item, MessageContent content, string plainText)
     {
-        var preview = Preview(content);
+        var preview = Preview(content, plainText);
         return item with { Content = content, Body = preview.Length == 0 ? item.Body : $"{item.Body}\n{preview}" };
     }
 
-    private static string Preview(MessageContent content)
+    private static string Preview(MessageContent content, string plainText)
     {
-        var text = Spaces.Replace(content.Text, " ").Trim();
+        var text = Spaces.Replace(plainText, " ").Trim();
         if (text.Length > 0) return Cut(text);
 
         var attachments = content.Attachments;

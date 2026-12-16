@@ -50,11 +50,24 @@ public class MailNotificationsTests
     private static MessageContent Content(string text, params string[] attachments) =>
         new(text, ContentFormat.PlainText) { Attachments = [.. attachments.Select(a => new ContentAttachment(a, 10))] };
 
+    // 純文字的信，預覽和內文是同一份
+    private static NotificationItem WithContent(MessageContent content) => MailNotifications.WithContent(Subject("主旨"), content, content.Text);
+
+    [Fact] public void WithContent_PreviewComesFromThePlainText_NotTheMarkdown()
+    {
+        var content = new MessageContent("**停機**通知，請看[公告](https://a.example/)", ContentFormat.Markdown);
+
+        var item = MailNotifications.WithContent(Subject("主旨"), content, "停機通知，請看公告");
+
+        Assert.Equal("主旨\n停機通知，請看公告", item.Body);
+        Assert.Same(content, item.Content);
+    }
+
     [Fact] public void WithContent_AddsTheStartOfTheTextOnTheSecondLine()
     {
         var content = Content("各位同仁好：\r\n\r\n  Vitals ESP 將於 12/10 停機維護。\n謝謝", "附件.pdf");
 
-        var item = MailNotifications.WithContent(Subject("【MIS公告】停機通知"), content);
+        var item = MailNotifications.WithContent(Subject("【MIS公告】停機通知"), content, content.Text);
 
         Assert.Equal("【MIS公告】停機通知\n各位同仁好： Vitals ESP 將於 12/10 停機維護。 謝謝", item.Body);
         Assert.Same(content, item.Content);
@@ -62,20 +75,20 @@ public class MailNotificationsTests
 
     [Fact] public void WithContent_CutsLongTextAt100Characters()
     {
-        var item = MailNotifications.WithContent(Subject("主旨"), Content(new string('字', 99) + "😀尾巴"));
+        var item = WithContent(Content(new string('字', 99) + "😀尾巴"));
 
         Assert.Equal("主旨\n" + new string('字', 99) + "😀…", item.Body);
     }
 
     [Fact] public void WithContent_NoText_ShowsTheFirstAttachmentAndHowManyMore()
     {
-        Assert.Equal("主旨\n報價單.pdf", MailNotifications.WithContent(Subject("主旨"), Content("  \r\n ", "報價單.pdf")).Body);
-        Assert.Equal("主旨\n報價單.pdf +2", MailNotifications.WithContent(Subject("主旨"), Content("", "報價單.pdf", "a.png", "b.png")).Body);
+        Assert.Equal("主旨\n報價單.pdf", WithContent(Content("  \r\n ", "報價單.pdf")).Body);
+        Assert.Equal("主旨\n報價單.pdf +2", WithContent(Content("", "報價單.pdf", "a.png", "b.png")).Body);
     }
 
     [Fact] public void WithContent_NoTextNoAttachments_KeepsOnlyTheSubject()
     {
-        Assert.Equal("主旨", MailNotifications.WithContent(Subject("主旨"), Content(" ")).Body);
+        Assert.Equal("主旨", WithContent(Content(" ")).Body);
     }
 
     [Fact] public void TrackedMailId_IsStable_AndUnambiguousWhenFolderHasSeparator()

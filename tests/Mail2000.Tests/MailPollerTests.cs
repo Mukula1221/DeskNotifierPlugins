@@ -449,25 +449,54 @@ public class MailPollerTests
     }
 
     [Fact]
-    public async Task HtmlMail_BecomesText_WithoutScriptsOrImages()
+    public async Task HtmlMail_BecomesMarkdown_WithoutScriptsOrImages()
     {
         var checkpoint = await PollAndWaitAsync(null);
-        var uid = _mailbox.Deliver("INBOX", Now);
+        var uid = _mailbox.Deliver("INBOX", Now, subject: "測試環境");
         _mailbox.SetBody("INBOX", uid, """
             <html><head><style>p { color: red }</style><script>alert('x')</script></head>
             <body><p>測試環境<b>好了</b></p><p><a href="https://docs.example.com/guide">說明</a></p>
             <img src="https://tracker.example/p.gif" alt="公司標誌"><div hidden>看不到</div></body></html>
             """, isHtml: true);
 
-        var text = Assert.Single((await PollAsync(checkpoint)).Items).Content!.Text;
+        var item = Assert.Single((await PollAsync(checkpoint)).Items);
+        var text = item.Content!.Text;
 
-        Assert.Contains("測試環境好了", text);
-        Assert.Contains("說明 (https://docs.example.com/guide)", text);
+        Assert.Equal(ContentFormat.Markdown, item.Content.Format);
+        Assert.Contains("測試環境**好了**", text);
+        Assert.Contains("[說明](https://docs.example.com/guide)", text);
         Assert.Contains("公司標誌", text);
+        Assert.Equal("測試環境\n測試環境好了 說明 公司標誌", item.Body);
         Assert.DoesNotContain("tracker.example", text);
         Assert.DoesNotContain("alert", text);
         Assert.DoesNotContain("color", text);
         Assert.DoesNotContain("看不到", text);
+    }
+
+    [Fact]
+    public async Task LongHtmlMail_IsTruncated_EvenWhenFetchedWhole()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, string.Concat(Enumerable.Range(0, 400).Select(i => $"<p><a href=\"https://t.example/{new string('x', 80)}/{i}\">第 {i} 段</a></p>")), isHtml: true);
+
+        var content = Assert.Single((await PollAsync(checkpoint)).Items).Content!;
+
+        Assert.Equal(ContentFormat.Markdown, content.Format);
+        Assert.True(content.IsTruncated);
+    }
+
+    [Fact]
+    public async Task HtmlTooDeepForMarkdown_FallsBackToPlainText()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, string.Concat(Enumerable.Repeat("<div>", 300)) + "<b>裡面</b>", isHtml: true);
+
+        var content = Assert.Single((await PollAsync(checkpoint)).Items).Content!;
+
+        Assert.Equal(ContentFormat.PlainText, content.Format);
+        Assert.Equal("裡面", content.Text.Trim());
     }
 
     [Fact]
