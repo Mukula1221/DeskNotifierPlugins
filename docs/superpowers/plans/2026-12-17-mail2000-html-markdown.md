@@ -18,7 +18,7 @@
 - 轉換不連網：圖片只留替代文字，`script`、`style` 和隱藏元素不輸出。
 - `HtmlToMarkdown` 巢狀最多 256 層，超過丟 `FormatException`。
 - Ruling: 轉 Markdown 失敗時退回 MimeKit 的 `HtmlToText`（最多 4096 層），格式 `PlainText`，和 1.0.0 一樣。這也轉不了才不帶內文，log 寫「N 封信的內文轉不出來」。
-- 有 `text/plain` 就照舊用 `text/plain`，格式照舊 `PlainText`。
+- 有 `text/html` 就用 `text/html`，沒有才用 `text/plain`，格式 `PlainText`。Gmail 和電子報的純文字版本是程式自動轉的，粗體變成 `*字*`，連結變成一長串網址。
 - 插件版本 1.1.0。主程式最低版本不變。
 
 ## Rulings

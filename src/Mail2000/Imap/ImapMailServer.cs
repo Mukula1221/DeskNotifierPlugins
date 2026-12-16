@@ -303,11 +303,12 @@ internal sealed class ImapMailServer : IMailServer
 
     private static MailStructure ToStructure(IMessageSummary summary)
     {
-        var text = (BodyPartBasic?)summary.TextBody ?? summary.HtmlBody;
+        // 兩種都有時用 HTML。Gmail 和電子報的純文字版本是程式自動轉的，粗體變成 *字*，連結變成一長串網址
+        var text = (BodyPartBasic?)summary.HtmlBody ?? summary.TextBody;
         var part = text is null
             ? null
             : new MailTextPart(
-                text.PartSpecifier.Length == 0 ? "TEXT" : text.PartSpecifier, summary.TextBody is null, text.ContentType.Charset,
+                text.PartSpecifier.Length == 0 ? "TEXT" : text.PartSpecifier, summary.HtmlBody is not null, text.ContentType.Charset,
                 text.ContentTransferEncoding, text.Octets);
 
         var attachments = summary.Attachments.Select(a => new MailAttachment(

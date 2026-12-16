@@ -283,4 +283,34 @@ public class HtmlToMarkdownTests
         var converted = HtmlToMarkdown.Convert("<html><body> <p> </p><img src=\"x\"></body></html>");
         Assert.Equal(("", ""), (converted.Markdown, converted.PlainText));
     }
+
+    // Gmail 轉寄的電子報：排版表格、藏起來的預覽文字、追蹤用的 1×1 圖片、包在連結裡的圖片
+    [Fact]
+    public void ForwardedNewsletter_ShowsTextAndLinks_NotTrackingAddresses()
+    {
+        const string html = """
+            <div dir="ltr">哈哈<br><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">---------- 轉寄的郵件 ---------<br>
+            寄件者： <strong class="gmail_sendername">購物網站</strong> <span>&lt;<a href="mailto:news@shop.example">news@shop.example</a>&gt;</span><br></div><br><br>
+            <div style="display:none;max-height:0;overflow:hidden">預覽文字 &zwnj;&nbsp;&zwnj;</div>
+            <table width="100%" cellpadding="0"><tr><td align="center"><table width="600">
+            <tr><td><a href="https://t.shop.example/click/a"><img src="https://img.shop.example/logo.png" alt="購物網站"></a></td>
+            <td align="right"><a href="https://t.shop.example/click/b">請使用 APP 開啟</a></td></tr>
+            <tr><td colspan="2"><b>會員: 銅級</b> | 再 <b>6</b> 筆訂單升級</td></tr>
+            <tr><td colspan="2"><table width="100%"><tr>
+            <td><a href="https://t.shop.example/click/c"><img src="https://img.shop.example/c.jpg" alt="居家清潔"></a></td>
+            <td><a href="https://t.shop.example/click/d"><img src="https://img.shop.example/d.jpg" alt="健身好物"></a></td>
+            </tr></table></td></tr>
+            </table></td></tr></table>
+            <img src="https://t.shop.example/open.gif" width="1" height="1" alt="">
+            </div></div>
+            """;
+
+        Assert.Equal(
+            "P(哈哈) P(---------- 轉寄的郵件 ---------<br>寄件者： <b>購物網站</b> <news@shop.example>) "
+            + "P(<a href=\"https://t.shop.example/click/a\">購物網站</a>) P(<a href=\"https://t.shop.example/click/b\">請使用 APP 開啟</a>) "
+            + "P(<b>會員: 銅級</b> | 再 <b>6</b> 筆訂單升級) "
+            + "P(<a href=\"https://t.shop.example/click/c\">居家清潔</a>) P(<a href=\"https://t.shop.example/click/d\">健身好物</a>)",
+            Shown(html));
+        Assert.DoesNotContain("https://", HtmlToMarkdown.Convert(html).PlainText);
+    }
 }

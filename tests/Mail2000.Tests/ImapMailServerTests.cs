@@ -431,25 +431,37 @@ public sealed class ImapMailServerTests : IDisposable
     }
 
     [Fact]
-    public async Task Structures_PickPlainOverHtml_AndListOnlyRealAttachments()
+    public async Task Structures_PickHtmlOverPlain_AndListOnlyRealAttachments()
     {
         var body = FakePart.Multi(
             "MIXED",
             FakePart.Multi("ALTERNATIVE", FakePart.Text("純文字"), FakePart.Text("<p>網頁</p>", "HTML")),
             FakePart.File("APPLICATION", "PDF", "報表.pdf", 3000),
             FakePart.File("IMAGE", "PNG", "logo.png", 100, disposition: "INLINE"));
-        _server.AddFolder("INBOX").Add(new FakeMail(1, Body: body), new FakeMail(2, Body: FakePart.Text("<p>只有網頁</p>", "HTML")), new FakeMail(3));
+        var related = FakePart.Multi(
+            "ALTERNATIVE",
+            FakePart.Text("純文字"),
+            FakePart.Multi("RELATED", FakePart.Text("<p>網頁<img src=\"cid:logo\"></p>", "HTML"), FakePart.File("IMAGE", "PNG", "logo.png", 100, disposition: "INLINE")));
+        var htmlFile = FakePart.Multi("MIXED", FakePart.Text("純文字"), FakePart.File("TEXT", "HTML", "說明.html", 300));
+        _server.AddFolder("INBOX").Add(
+            new FakeMail(1, Body: body), new FakeMail(2, Body: FakePart.Text("<p>只有網頁</p>", "HTML")), new FakeMail(3),
+            new FakeMail(4, Body: related), new FakeMail(5, Body: htmlFile));
         var client = await SignedInAsync();
 
-        var structures = await client.GetStructuresAsync("INBOX", [1, 2, 3, 99], Ct);
+        var structures = await client.GetStructuresAsync("INBOX", [1, 2, 3, 4, 5, 99], Ct);
 
         Assert.NotNull(structures);
-        Assert.Equal([1u, 2u, 3u], structures.Keys.Order());
-        Assert.Equal(new MailTextPart("1.1", false, "UTF-8", "BASE64", body.Children![0].Children![0].Wire.Length), structures[1].Text);
+        Assert.Equal([1u, 2u, 3u, 4u, 5u], structures.Keys.Order());
+        Assert.Equal(new MailTextPart("1.2", true, "UTF-8", "BASE64", body.Children![0].Children![1].Wire.Length), structures[1].Text);
         Assert.Equal([new MailAttachment("報表.pdf", 3000)], structures[1].Attachments);
         Assert.Equal(("TEXT", true), (structures[2].Text!.Section, structures[2].Text!.IsHtml));
         Assert.Empty(structures[2].Attachments);
-        Assert.Equal("TEXT", structures[3].Text!.Section);
+        Assert.Equal(("TEXT", false), (structures[3].Text!.Section, structures[3].Text!.IsHtml));
+        Assert.Equal(("2.1", true), (structures[4].Text!.Section, structures[4].Text!.IsHtml));
+
+        // 附加的 .html 檔是附件，不是內文
+        Assert.Equal(("1", false), (structures[5].Text!.Section, structures[5].Text!.IsHtml));
+        Assert.Equal([new MailAttachment("說明.html", 300)], structures[5].Attachments);
     }
 
     [Theory]
