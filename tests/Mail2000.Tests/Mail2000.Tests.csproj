@@ -13,6 +13,8 @@
     <ProjectReference Include="../../src/Mail2000/Mail2000.csproj" />
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk.Testing/DeskNotifier.PluginSdk.Testing.csproj" />
+    <!-- HTML 轉出來的 Markdown 交給主程式真正用的解析，比對閱讀畫面會看到什麼 -->
+    <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.Core/DeskNotifier.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/ProjectVersion.cs" Link="Shared/ProjectVersion.cs" />

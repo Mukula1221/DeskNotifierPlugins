@@ -1,0 +1,286 @@
+using System.Text;
+using DeskKit.Core.Text;
+using DeskNotifier.Core.Notifications;
+using DeskNotifier.Plugins.Mail2000.Rules;
+
+namespace DeskNotifier.Plugins.Mail2000.Tests;
+
+public class HtmlToMarkdownTests
+{
+    // 轉出來的 Markdown 交給主程式的 MarkdownBlocks 解析，寫成一行字比對閱讀畫面上看到的東西
+    private static string Shown(string html) => Describe(MarkdownBlocks.Parse(HtmlToMarkdown.Convert(html).Markdown));
+
+    private static string Describe(IEnumerable<RichBlock> blocks) => string.Join(" ", blocks.Select(Describe));
+
+    private static string Describe(RichBlock block) => block switch
+    {
+        RichParagraph p => $"P({Describe(p.Spans)})",
+        RichHeading h => $"H({Describe(h.Spans)})",
+        RichList { IsOrdered: true } list => $"OL{list.Start}[{string.Join("|", list.Items.Select(Describe))}]",
+        RichList list => $"UL[{string.Join("|", list.Items.Select(Describe))}]",
+        RichQuote q => $"Q[{Describe(q.Blocks)}]",
+        RichCode c => $"CODE({c.Text})",
+        RichRule => "HR",
+        RichTable t => (t.HasHeader ? "T*" : "T") + string.Concat(t.Rows.Select(row => "[" + string.Concat(row.Select(cell => $"[{Describe(cell)}]")) + "]")),
+        _ => block.GetType().Name,
+    };
+
+    private static string Describe(IEnumerable<RichSpan> spans)
+    {
+        var text = new StringBuilder();
+        foreach (var span in spans)
+        {
+            text.Append(span switch
+            {
+                RichTextSpan s => Styled(s.Text, s.Style),
+                RichLink link => $"<a href=\"{link.Target.OriginalString}\">{link.Text}</a>",
+                RichLineBreak => "<br>",
+                _ => span.GetType().Name,
+            });
+        }
+
+        return text.ToString();
+    }
+
+    private static string Styled(string text, RichStyle style)
+    {
+        if (style.HasFlag(RichStyle.Strikethrough)) text = $"<s>{text}</s>";
+        if (style.HasFlag(RichStyle.Italic)) text = $"<i>{text}</i>";
+        if (style.HasFlag(RichStyle.Bold)) text = $"<b>{text}</b>";
+        return text;
+    }
+
+    [Fact]
+    public void Paragraphs_AreSeparatedByBlankLines()
+    {
+        Assert.Equal("甲\n\n乙\n\n丙", HtmlToMarkdown.Convert("<p>甲</p><div>乙</div>丙").Markdown);
+        Assert.Equal("P(甲) P(乙) P(丙)", Shown("<div>甲<div>乙</div>丙</div>"));
+    }
+
+    [Fact]
+    public void Whitespace_IsCollapsed() =>
+        Assert.Equal("P(a b c d)", Shown("<p>  a\n  b&nbsp; c <span> d </span></p>"));
+
+    [Fact]
+    public void Emphasis_BecomesMarkdown()
+    {
+        Assert.Equal("這是**粗**、*斜*、~~刪~~和***都有***", HtmlToMarkdown.Convert("這是<b>粗</b>、<i>斜</i>、<s>刪</s>和<strong><em>都有</em></strong>").Markdown);
+        Assert.Equal("P(a <b>b</b> <i>c</i>)", Shown("a<b> b </b><em> c</em>"));
+    }
+
+    [Fact]
+    public void AdjacentStyles_DoNotShowMarkers()
+    {
+        var shown = Shown("<b>粗</b><i>斜</i>和<b><i>兩</i></b><b>粗</b>和<del>刪</del><b>粗</b>");
+        Assert.DoesNotContain("*", shown);
+        Assert.DoesNotContain("~", shown);
+        Assert.Contains("<b>粗", shown);
+        Assert.Contains("<s>刪</s>", shown);
+    }
+
+    [Fact]
+    public void Bold_NextToChinesePunctuation_KeepsMarkersValid()
+    {
+        Assert.Equal("P(測試「<b>好了</b>」喔)", Shown("測試<b>「好了」</b>喔"));
+        Assert.Equal("P(價格$<b>100</b>元，😀<b>笑</b>)", Shown("價格<b>$100</b>元，<b>😀笑</b>"));
+        Assert.Equal("P(只有，標點)", Shown("只有<b>，</b>標點"));
+    }
+
+    [Fact]
+    public void MarkdownCharacters_AreShownAsTyped()
+    {
+        const string text = "1. *a* _b_ #c |d| <e> [f](g) ~~h~~ `i` &amp; \\ !j";
+        Assert.Equal($"P({text})", Shown("<p>1. *a* _b_ #c |d| &lt;e&gt; [f](g) ~~h~~ `i` &amp;amp; \\ !j</p>"));
+        Assert.Equal("P(- 甲<br>> 乙<br># 丙<br>+ 丁<br>===<br>2) 戊<br>---)", Shown("<p>- 甲<br>&gt; 乙<br># 丙<br>+ 丁<br>===<br>2) 戊<br>---</p>"));
+    }
+
+    [Fact]
+    public void Link_KeepsTextAndUrl()
+    {
+        var converted = HtmlToMarkdown.Convert("<p>請看<a href=\" https://a.example/x(1)?q=a b&amp;copy;=2 \">說明</a>。</p>");
+
+        Assert.Equal("P(請看<a href=\"https://a.example/x%281%29?q=a%20b&copy;=2\">說明</a>。)", Shown("<p>請看<a href=\" https://a.example/x(1)?q=a b&amp;copy;=2 \">說明</a>。</p>"));
+        Assert.Equal("請看說明。", converted.PlainText);
+    }
+
+    [Fact]
+    public void Link_TextWithStylesAndImages_IsPlainText()
+    {
+        Assert.Equal("P(<a href=\"https://a.example/\">看更多 說明</a>)", Shown("<a href=\"https://a.example/\"><img src=\"x\" alt=\"看更多\"> <b>說明</b></a>"));
+        Assert.Equal("P(甲)", Shown("<p>甲<a href=\"https://a.example/\"><img src=\"x\"></a></p>"));
+    }
+
+    [Fact]
+    public void NonHttpLink_IsText() =>
+        Assert.Equal("P(寄信 按我 回頂端 相對)",
+            Shown("<a href=\"mailto:a@b.example\">寄信</a> <a href=\"javascript:alert(1)\">按我</a> <a href=\"#top\">回頂端</a> <a href=\"/x\">相對</a>"));
+
+    [Fact]
+    public void BareUrl_AfterChinese_BecomesLink()
+    {
+        Assert.Equal("P(請至<a href=\"https://a.example/f?x=1\">https://a.example/f?x=1</a>。謝謝)", Shown("<p>請至https://a.example/f?x=1。謝謝</p>"));
+        Assert.Equal("P(看 (<a href=\"https://a.example/a_b\">https://a.example/a_b</a>).)", Shown("看 (https://a.example/a_b)."));
+        Assert.Equal("P(<b>粗</b><a href=\"http://a.example/\">http://a.example/</a>)", Shown("<b>粗http://a.example/</b>"));
+    }
+
+    [Fact]
+    public void Image_LeavesAltTextOnly()
+    {
+        var converted = HtmlToMarkdown.Convert("<p>前<img src=\"https://tracker.example/p.gif\" alt=\"公司標誌\">後</p>");
+
+        Assert.Equal("前公司標誌後", converted.Markdown);
+        Assert.DoesNotContain("tracker", converted.PlainText);
+    }
+
+    [Fact]
+    public void ScriptsStylesAndHiddenElements_AreDropped() =>
+        Assert.Equal("P(看得到)", Shown("""
+            <html><head><title>標題</title><style>p { color: red }</style></head><body>
+            <script>document.write('<p>寫出來</p>')</script><p hidden>藏1</p><div style="DISPLAY: none">藏2</div>
+            <span style="mso-hide:all">藏3</span><p style="color:red; visibility : hidden">藏4</p><template>藏5</template>
+            <p>看得到</p></body></html>
+            """));
+
+    [Fact]
+    public void LineBreaks_OneBreaksTheLine_TwoStartANewParagraph() =>
+        Assert.Equal("P(甲<br>乙) P(丙)", Shown("<p><br>甲 <br> 乙<br><br>丙<br></p>"));
+
+    [Fact]
+    public void PlainText_HasTheTextWithoutSymbols() =>
+        Assert.Equal("標題\n請看說明，好\n- 不是清單\n甲\n乙", HtmlToMarkdown.Convert(
+            "<h1>標題</h1><p>請看<a href=\"https://a.example/\">說明</a>，<b>好</b></p><p>- 不是清單</p><ul><li>甲</li><li>乙</li></ul>").PlainText);
+
+    [Fact]
+    public void ListsAndQuotes_StopAtEightLevels_LikeTheReadingView()
+    {
+        Assert.Equal(
+            string.Concat(Enumerable.Repeat("Q[", 8)) + "P(深)" + new string(']', 8),
+            Shown(string.Concat(Enumerable.Repeat("<blockquote>", 12)) + "深"));
+        Assert.Equal(
+            string.Concat(Enumerable.Repeat("UL[", 8)) + "P(深)|P(淺)" + new string(']', 8),
+            Shown(string.Concat(Enumerable.Repeat("<ul><li>", 12)) + "深" + string.Concat(Enumerable.Repeat("</li></ul>", 4)) + "<li>淺"));
+    }
+
+    // 每多一層，裡面每一行都要多加縮排或 >。故意做的深層引言不能讓 Markdown 比原信大很多
+    [Fact]
+    public void DeepQuotes_DoNotBlowUpTheMarkdown()
+    {
+        var html = new StringBuilder(string.Concat(Enumerable.Repeat("<blockquote>", 250)));
+        while (html.Length < 262_144) html.Append("a<br>");
+
+        Assert.InRange(HtmlToMarkdown.Convert(html.ToString()).Markdown.Length, 1, 10 * html.Length);
+    }
+
+    // 釣魚信常把連結文字寫成銀行的網址，實際連到別的網站
+    [Theory]
+    [InlineData("https://evil.example/login", "https://www.bank.example/login", "evil.example")]
+    [InlineData("https://evil.example/", "www.bank.example", "evil.example")]
+    [InlineData("https://evil.example/", "bank.example/login", "evil.example")]
+    [InlineData("https://www.bank.example.evil.example/", "https://www.bank.example/", "bank.example.evil.example")]
+    [InlineData("https://evil.example/", "https://www.bank.example 登入", "evil.example")]
+    public void LinkTextShowingAnotherSite_AddsTheRealSite(string target, string text, string site)
+    {
+        var html = $"<p>請登入<a href=\"{target}\">{text}</a>確認</p>";
+
+        Assert.Equal($"P(請登入<a href=\"{target}\">{text}</a>（{site}）確認)", Shown(html));
+        Assert.Equal($"請登入{text}（{site}）確認", HtmlToMarkdown.Convert(html).PlainText);
+    }
+
+    [Theory]
+    [InlineData("https://www.shop.example/", "shop.example")]
+    [InlineData("https://tracking.news.shop.example/c/1", "www.shop.example")]
+    [InlineData("https://shop.example/a", "https://shop.example/b")]
+    [InlineData("https://t.example/c", "立即逛逛")]
+    [InlineData("https://t.example/c", "第 2.5 版")]
+    public void LinkTextOfTheSameSite_StaysAsItIs(string target, string text) =>
+        Assert.Equal($"P(<a href=\"{target}\">{text}</a>)", Shown($"<a href=\"{target}\">{text}</a>"));
+
+    // 長得很像的假網域，用 punycode 寫出來才看得出不一樣
+    [Fact]
+    public void LookAlikeSite_ShowsPunycode() =>
+        Assert.EndsWith("（xn--pple-43d.example）)", Shown("<a href=\"https://аpple.example/\">apple.example</a>"));
+
+    // 主程式只留前 20,000 字。在區塊之間停，連結才不會被截成一半，露出 [文字](網址 這種原始寫法
+    [Fact]
+    public void LongMail_StopsBetweenBlocks_UnderTheHostLimit()
+    {
+        var html = string.Concat(Enumerable.Range(0, 400).Select(i => $"<p><a href=\"https://t.example/{new string('x', 80)}/{i}\">第 {i} 段</a></p>"));
+
+        var converted = HtmlToMarkdown.Convert(html);
+
+        Assert.True(converted.IsTruncated);
+        Assert.InRange(converted.Markdown.Length, HtmlToMarkdown.MaxMarkdownLength - 200, HtmlToMarkdown.MaxMarkdownLength);
+        Assert.EndsWith(")", converted.Markdown);
+        Assert.Contains("第 399 段", converted.PlainText);
+        Assert.False(HtmlToMarkdown.Convert("<p>短</p>").IsTruncated);
+    }
+
+    [Fact]
+    public void TooDeep_Throws()
+    {
+        Assert.Equal("P(x)", Shown(string.Concat(Enumerable.Repeat("<div>", HtmlToMarkdown.MaxDepth)) + "x"));
+        Assert.Throws<FormatException>(() => HtmlToMarkdown.Convert(string.Concat(Enumerable.Repeat("<div>", HtmlToMarkdown.MaxDepth + 1)) + "x"));
+    }
+
+    [Fact]
+    public void Headings() =>
+        Assert.Equal("H(標<i>題</i>) H(三) P(內文)", Shown("<h2>標<i>題</i></h2><h3>三</h3><p>內文</p>"));
+
+    [Fact]
+    public void Lists_NestAndNumber()
+    {
+        Assert.Equal("3. 甲\n\n   - 乙\n4. 丙", HtmlToMarkdown.Convert("<ol start=\"3\"><li>甲<ul><li>乙</li></ul></li><li>丙</li></ol>").Markdown);
+        Assert.Equal("OL3[P(甲) UL[P(乙)]|P(丙)]", Shown("<ol start=\"3\"><li>甲<ul><li>乙</li></ul></li><li>丙</li></ol>"));
+        Assert.Equal("UL[P(甲) P(乙)|P(丙)]", Shown("<ul><li><p>甲</p><p>乙</p></li><li>丙</li></ul>"));
+        Assert.Equal("OL1[P(甲)]", Shown("<ol start=\"x\"><li>甲</li><li> </li></ol>"));
+    }
+
+    [Fact]
+    public void Blockquote() =>
+        Assert.Equal("P(前) Q[P(甲) P(<b>乙</b>)] P(後)", Shown("前<blockquote><p>甲</p><p><b>乙</b></p></blockquote>後"));
+
+    [Fact]
+    public void Pre_BecomesCodeBlock() =>
+        Assert.Equal("CODE(a  b\n  *c* ```)", Shown("<pre>\na  b\n  <b>*c*</b> ```\n</pre>"));
+
+    [Fact]
+    public void Hr_BecomesRule() =>
+        Assert.Equal("P(甲) HR P(乙)", Shown("<p>甲</p><hr><p>乙</p>"));
+
+    [Fact]
+    public void DataTable_BecomesTable()
+    {
+        Assert.Equal("P(標題) T*[[項目][時間]][[維護 a|b][18:00 20:00]][[<b>全天</b>][]]", Shown("""
+            <table><caption>標題</caption>
+            <thead><tr><th>項目</th><th>時間</th></tr></thead>
+            <tbody><tr><td>維護 a|b</td><td>18:00<br>20:00</td></tr>
+            <tr><td colspan="2"><b>全天</b></td></tr>
+            <tr><td> </td><td></td></tr></tbody></table>
+            """));
+    }
+
+    [Fact]
+    public void LayoutTables_AreFlattened()
+    {
+        Assert.Equal("T*[[甲][乙]][[丙][丁]]", Shown("<table><tr><td><table><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table></td></tr></table>"));
+        Assert.Equal("P(甲) P(乙)", Shown("<table><tr><td>甲</td></tr><tr><td>乙</td></tr></table>"));
+        Assert.Equal("P(甲) P(乙)", Shown("<table><tr><td>甲</td><td>乙</td></tr></table>"));
+        Assert.Equal("P(甲) P(乙) P(丙) P(丁)", Shown("<table role=\"Presentation\"><tr><td>甲</td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>"));
+        Assert.Equal("UL[P(甲)] P(乙) P(丙) P(丁)", Shown("<table><tr><td><ul><li>甲</li></ul></td><td>乙</td></tr><tr><td>丙</td><td>丁</td></tr></table>"));
+
+        var wide = "<tr>" + string.Concat(Enumerable.Repeat("<td>欄</td>", 21)) + "</tr>";
+        Assert.DoesNotContain("T", Shown($"<table>{wide}{wide}</table>"));
+    }
+
+    [Fact]
+    public void UnclosedTags_KeepAllText() =>
+        Assert.Equal("P(甲) P(乙) UL[P(丙)|P(丁)] T*[[戊][己]][[庚][辛]] P(壬)",
+            Shown("<p>甲<p>乙<ul><li>丙<li>丁</ul><table><tr><td>戊<td>己<tr><td>庚<td>辛</table></div></span>壬"));
+
+    [Fact]
+    public void Empty_IsEmpty()
+    {
+        var converted = HtmlToMarkdown.Convert("<html><body> <p> </p><img src=\"x\"></body></html>");
+        Assert.Equal(("", ""), (converted.Markdown, converted.PlainText));
+    }
+}
