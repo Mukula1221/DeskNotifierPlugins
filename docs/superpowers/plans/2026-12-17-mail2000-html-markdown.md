@@ -16,7 +16,8 @@
 - 主程式的 Markdown：`DisableHtml`、pipe table、刪除線、裸網址三個擴充。單一換行當換行。表格最多 20 欄、200 列，超過用程式碼區塊顯示原文。
 - 主程式只把 `http`、`https` 的完整網址當連結。
 - 轉換不連網：圖片只留替代文字，`script`、`style` 和隱藏元素不輸出。
-- 巢狀最多 256 層，超過丟 `FormatException`，那封信不帶內文，log 寫「N 封信的內文轉不出來」（現有行為）。
+- `HtmlToMarkdown` 巢狀最多 256 層，超過丟 `FormatException`。
+- Ruling: 轉 Markdown 失敗時退回 MimeKit 的 `HtmlToText`（最多 4096 層），格式 `PlainText`，和 1.0.0 一樣。這也轉不了才不帶內文，log 寫「N 封信的內文轉不出來」。
 - 有 `text/plain` 就照舊用 `text/plain`，格式照舊 `PlainText`。
 - 插件版本 1.1.0。主程式最低版本不變。
 
