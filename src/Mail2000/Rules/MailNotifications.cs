@@ -14,10 +14,10 @@ internal static class MailNotifications
 
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
 
-    /// <summary>標題是寄件者，內文是主旨。內文開頭等抓到信件內容再用 <see cref="WithContent"/> 加。</summary>
+    /// <summary>標題是寄件者的名稱和 email，內文是主旨。內文開頭等抓到信件內容再用 <see cref="WithContent"/> 加。</summary>
     public static NotificationItem Create(string id, MailSummary mail, Uri openUri)
     {
-        var title = FirstNonBlank(mail.FromName, mail.FromAddress) ?? "";
+        var title = SenderText.Create(mail.FromName, mail.FromAddress);
         var subject = string.IsNullOrWhiteSpace(mail.Subject) ? "（沒有主旨）" : mail.Subject;
 
         // IsCatchUp 在這裡一律 false，PollingNotifierPlugin 會依補漏的階段蓋掉
@@ -51,8 +51,6 @@ internal static class MailNotifications
         var info = new StringInfo(text);
         return info.LengthInTextElements <= PreviewLength ? text : info.SubstringByTextElements(0, PreviewLength) + "…";
     }
-
-    private static string? FirstNonBlank(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 }
 
 /// <summary>跳過、還沒讀的信。要靠它在使用者讀了之後收掉通知。</summary>

@@ -64,7 +64,7 @@ public class MailPollerTests
 
         var item = Assert.Single(result.Items);
         Assert.Equal($"1:{uid}:INBOX", item.Id);
-        Assert.Equal("王小明", item.Title);
+        Assert.Equal("王小明 <wang@example.com>", item.Title);
         Assert.Equal("測試環境好了\n內文", item.Body);
         Assert.Equal(sent, item.Time);
         Assert.Equal(Open, item.OpenUri);

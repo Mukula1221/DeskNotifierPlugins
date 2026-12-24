@@ -17,7 +17,7 @@ public class MailNotificationsTests
         var item = MailNotifications.Create("id-1", mail, Open);
 
         Assert.Equal("id-1", item.Id);
-        Assert.Equal("王小明", item.Title);
+        Assert.Equal("王小明 <wang@example.com>", item.Title);
         Assert.Equal("測試環境好了", item.Body);
         Assert.Equal(sent, item.Time);
         Assert.Equal(Open, item.OpenUri);
