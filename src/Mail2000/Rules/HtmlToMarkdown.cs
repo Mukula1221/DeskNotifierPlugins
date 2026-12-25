@@ -46,9 +46,13 @@ internal static partial class HtmlToMarkdown
         var written = first.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || first.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             ? first
             : AddressLike().IsMatch(first) ? "https://" + first : null;
-        if (written is null || !Uri.TryCreate(written, UriKind.Absolute, out var shown) || shown.Host.Length == 0) return null;
+        if (written is null || Parse(written) is not { Host.Length: > 0 } shown) return null;
 
-        var (site, real) = (WithoutWww(shown.IdnHost), WithoutWww(target.IdnHost));
+        var real = WithoutWww(target.IdnHost);
+
+        // 寫在文字裡的主機轉不了，就一定不是真正打開的那個
+        if (AsciiHost(shown) is not { } shownHost) return real;
+        var site = WithoutWww(shownHost);
         return real == site || real.EndsWith("." + site, StringComparison.Ordinal) ? null : real;
     }
 
@@ -63,9 +67,35 @@ internal static partial class HtmlToMarkdown
     private static partial Regex AddressLike();
 
     private static Uri? HttpTarget(string? href) =>
-        Uri.TryCreate(href?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) && uri.Host.Length > 0
+        Parse(href?.Trim()) is { } uri && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) && AsciiHost(uri) is { Length: > 0 }
             ? uri
             : null;
+
+    private static Uri? Parse(string? address)
+    {
+        try
+        {
+            return Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri : null;
+        }
+        catch (IndexOutOfRangeException)
+        {
+            // .NET 的 bug：// 後面接一個改變文字方向的字元會丟例外，不是回傳 false
+            return null;
+        }
+    }
+
+    // 連線真正用的主機。轉不成 xn-- 寫法的是 null：有的讀 IdnHost 才丟例外，有的不丟，但是外文字母原樣留著，看不出是假的
+    private static string? AsciiHost(Uri uri)
+    {
+        try
+        {
+            return uri.IdnHost is var host && host.All(char.IsAscii) ? host : null;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+    }
 
     // HTML 的空白，加上 &nbsp;
     [GeneratedRegex(@"[ \t\n\r\f ]+")]
@@ -239,7 +269,7 @@ internal static partial class HtmlToMarkdown
                 return;
             }
 
-            var items = new List<IReadOnlyList<MdBlock>>();
+            var items = new List<List<MdBlock>>();
             foreach (var child in element.Children)
             {
                 var blocks = Contained(() => Walk(child));
@@ -247,7 +277,7 @@ internal static partial class HtmlToMarkdown
 
                 // 不在 <li> 裡的東西，例如直接放在 <ul> 裡的子清單，併進前一項
                 if (child is HtmlElement { Name: "li" } || items.Count == 0) items.Add(blocks);
-                else items[^1] = [.. items[^1], .. blocks];
+                else items[^1].AddRange(blocks);
             }
 
             if (items.Count == 0) return;
@@ -441,7 +471,7 @@ internal static partial class HtmlToMarkdown
                 breaks = 0;
             }
 
-            foreach (var run in runs)
+            foreach (var run in Joined(runs))
             {
                 switch (run)
                 {
@@ -469,6 +499,33 @@ internal static partial class HtmlToMarkdown
 
             Finish();
             return paragraphs;
+        }
+
+        // 樣式一樣的相鄰文字先接成一段。之後才一段一段接上去的話，故意切成幾萬段的信要接好幾秒
+        private static IEnumerable<MdRun> Joined(List<MdRun> runs)
+        {
+            var text = new StringBuilder();
+            var style = TextStyle.None;
+            foreach (var run in runs)
+            {
+                if (text.Length > 0 && (run is not MdText || ((MdText)run).Style != style))
+                {
+                    yield return new MdText(text.ToString(), style);
+                    text.Clear();
+                }
+
+                if (run is MdText next)
+                {
+                    text.Append(next.Text);
+                    style = next.Style;
+                }
+                else
+                {
+                    yield return run;
+                }
+            }
+
+            if (text.Length > 0) yield return new MdText(text.ToString(), style);
         }
 
         private static void TrimEnd(List<MdRun> runs)
@@ -516,17 +573,19 @@ internal static partial class HtmlToMarkdown
         // 結尾的標點和沒有成對的右括號不算進網址，例如「（見 https://a.example/x）。」
         private static string TrimUrl(string url)
         {
-            while (url.Length > 0)
+            // 每一種右括號多出來幾個。只數一次，往回退的時候跟著扣：每退一個字都重數的話，一長串右括號要好幾分鐘
+            var text = url.AsSpan();
+            Span<int> unpaired = [text.Count(')') - text.Count('('), text.Count(']') - text.Count('['), text.Count('}') - text.Count('{')];
+            var end = url.Length;
+            while (end > 0)
             {
-                var last = url[^1];
-                var opening = last switch { ')' => '(', ']' => '[', '}' => '{', _ => '\0' };
-                if (".,;:!?".Contains(last) || (opening != '\0' && url.Count(c => c == last) > url.Count(c => c == opening)))
-                    url = url[..^1];
-                else
-                    break;
+                var closing = ")]}".IndexOf(url[end - 1]);
+                if (closing >= 0 && unpaired[closing] > 0) unpaired[closing]--;
+                else if (!".,;:!?".Contains(url[end - 1])) break;
+                end--;
             }
 
-            return url;
+            return url[..end];
         }
     }
 }

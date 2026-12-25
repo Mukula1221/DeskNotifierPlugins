@@ -515,6 +515,36 @@ public class MailPollerTests
         Assert.All(_log, line => Assert.DoesNotContain("很深的信", line));
     }
 
+    // 這封信讓整輪失敗的話，之後每一輪都碰到同一封，主程式試幾次就把插件停掉，從此收不到通知
+    [Fact]
+    public async Task HtmlWithALinkThatBreaksUri_IsStillNotified()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now);
+        _mailbox.SetBody("INBOX", uid, "<p>您好</p><a href=\"//&#x202E;\">說明</a>", isHtml: true);
+
+        var content = Assert.Single((await PollAsync(checkpoint)).Items).Content!;
+
+        Assert.Equal("您好\n\n說明", content.Text);
+    }
+
+    [Fact]
+    public async Task BodyThatFailsUnexpectedly_HasNoContent_OthersAreFine()
+    {
+        var checkpoint = await PollAndWaitAsync(null);
+        var uid = _mailbox.Deliver("INBOX", Now, subject: "很怪的信");
+        _mailbox.SetBody("INBOX", uid, "內文", attachments: [null!]);
+        _mailbox.Deliver("INBOX", Now);
+
+        var items = (await PollAsync(checkpoint)).Items;
+
+        Assert.Null(items[0].Content);
+        Assert.Equal("內文", items[1].Content!.Text);
+        Assert.Contains("1 封信的內文轉不出來", _log);
+        Assert.Contains(_log, line => line.Contains(nameof(NullReferenceException)));
+        Assert.All(_log, line => Assert.DoesNotContain("很怪的信", line));
+    }
+
     [Fact]
     public async Task UnreadableBody_HasNoContent_OthersAreFine()
     {

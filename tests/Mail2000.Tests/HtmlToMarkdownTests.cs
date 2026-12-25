@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using DeskKit.Core.Text;
 using DeskNotifier.Core.Notifications;
@@ -199,6 +200,50 @@ public class HtmlToMarkdownTests
     [Fact]
     public void LookAlikeSite_ShowsPunycode() =>
         Assert.EndsWith("（xn--pple-43d.example）)", Shown("<a href=\"https://аpple.example/\">apple.example</a>"));
+
+    // 寄一封信就能讓插件停掉：.NET 的 Uri 讀這幾種網址會丟例外，不是回傳 false
+    [Theory]
+    [InlineData("//&#x202E;")]
+    [InlineData("//&#x200E;")]
+    [InlineData("\\\\&#x200F;")]
+    [InlineData("/\\&#x2066;")]
+    public void LinksThatBreakUri_AreText(string target) => Assert.Equal("P(請看說明)", Shown($"請看<a href=\"{target}\">說明</a>"));
+
+    // 主機名稱轉不成 xn-- 的寫法，看不出真正會打開哪裡
+    [Theory]
+    [InlineData("https://ü-.example/")]
+    [InlineData("https://-a.аpple.example/")]
+    public void LinksToHostsThatCannotBeConverted_AreText(string target) => Assert.Equal("P(請看說明)", Shown($"請看<a href=\"{target}\">說明</a>"));
+
+    [Theory]
+    [InlineData("https://ü-.example")]
+    [InlineData("https://-a.аpple.example/login")]
+    public void LinkTextShowingAHostThatCannotBeConverted_AddsTheRealSite(string text) =>
+        Assert.EndsWith("（evil.example）", HtmlToMarkdown.Convert($"<a href=\"https://evil.example/\">{text}</a>").PlainText);
+
+    [Theory]
+    [InlineData("看 https://a.example/x(1).)]}! 好", "https://a.example/x(1)")]
+    [InlineData("（https://a.example/((x)))）", "https://a.example/((x))")]
+    public void BareUrl_DropsPunctuationAndUnpairedBrackets(string text, string url) => Assert.Contains($"\">{url}</a>", Shown(text));
+
+    // 插件一封信最多抓 256 KB。每多一段就整份重來一次的寫法，這些信要好幾秒到好幾分鐘，這段時間收不到別的通知
+    [Theory]
+    [InlineData("https://a.example/", ")")]
+    [InlineData("https://a.example/", ".")]
+    [InlineData("<ul>", "<p>a")]
+    [InlineData("", "a</x>")]
+    [InlineData("", "<textarea>")]
+    [InlineData("", "<b>a</b>")]
+    public void HugeMails_AreConvertedQuickly(string start, string repeated)
+    {
+        var html = start + string.Concat(Enumerable.Repeat(repeated, 256 * 1024 / repeated.Length));
+        HtmlToMarkdown.Convert("<p>暖機</p>");
+        var watch = Stopwatch.StartNew();
+
+        HtmlToMarkdown.Convert(html);
+
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+    }
 
     // 主程式只留前 20,000 字。在區塊之間停，連結才不會被截成一半，露出 [文字](網址 這種原始寫法
     [Fact]

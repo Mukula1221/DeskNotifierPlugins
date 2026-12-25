@@ -179,6 +179,12 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 {
                     unconvertible++;
                 }
+                // 內文長什麼樣子由寄信的人決定。讓整輪失敗的話，之後每一輪都碰到同一封，從此收不到通知
+                catch (Exception ex)
+                {
+                    unconvertible++;
+                    log($"轉換內文時發生沒有預期的錯誤：{ex.GetType().Name}");
+                }
             }
         }
 
