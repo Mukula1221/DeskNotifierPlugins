@@ -14,12 +14,18 @@ internal static class NotificationFactory
     // 整合程式一則訊息可以帶很多張卡片，太多張閱讀畫面也看不完
     private const int MaxCards = 20;
 
+    private const string NoText = "傳了一則訊息";
+
     private static readonly NotificationKind DirectKind = new("則", "私訊");
     private static readonly NotificationKind MentionKind = new("則", "提到你");
     private static readonly NotificationKind ThreadReplyKind = new("則", "討論串回覆");
     private static readonly NotificationKind WatchedChannelKind = new("則", "頻道訊息");
 
-    public static NotificationItem Create(Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp)
+    public static NotificationItem Create(Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp) =>
+        WithoutContent(post, channel, category, senderName, openUri, isCatchUp) with { Body = BodyOf(post), Content = ContentOf(post) };
+
+    /// <summary>只有標題、時間和網址，內文寫「傳了一則訊息」。訊息的內容轉換不了時用。</summary>
+    public static NotificationItem WithoutContent(Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp)
     {
         var (title, kind) = category switch
         {
@@ -31,10 +37,9 @@ internal static class NotificationFactory
             _ => throw new ArgumentOutOfRangeException(nameof(category)),
         };
 
-        return new NotificationItem(post.Id, title, BodyOf(post), DateTimeOffset.FromUnixTimeMilliseconds(post.CreateAt), openUri, kind, isCatchUp)
+        return new NotificationItem(post.Id, title, NoText, DateTimeOffset.FromUnixTimeMilliseconds(post.CreateAt), openUri, kind, isCatchUp)
         {
             HoldFor = isCatchUp ? TimeSpan.Zero : Hold,
-            Content = ContentOf(post),
         };
     }
 
@@ -101,6 +106,6 @@ internal static class NotificationFactory
                 if (plain.Length > 0) return plain;
             }
         }
-        return "傳了一則訊息";
+        return NoText;
     }
 }

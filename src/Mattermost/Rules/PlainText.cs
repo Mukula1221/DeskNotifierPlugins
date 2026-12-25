@@ -14,10 +14,22 @@ internal static partial class PlainText
     private const char HoldStart = '';
     private const char HoldEnd = '';
 
+    /// <summary>
+    /// 最多看原文的前幾個字。主程式的預覽只留整理後的前 1000 字，後面的轉了也用不到，閱讀畫面看的是另外送的完整內文。
+    /// 整合程式的卡片可以有 80 萬個字，下面有些規則花的時間是字數的平方，全部拿去轉要好幾分鐘。
+    /// </summary>
+    internal const int MaxInput = 8192;
+
     private static readonly Lazy<IReadOnlyDictionary<string, string>> Emoji = new(LoadEmoji);
 
     public static string FromMarkdown(string markdown)
     {
+        // emoji 是兩個 char，不能只留一半
+        if (markdown.Length > MaxInput) markdown = markdown[..(char.IsHighSurrogate(markdown[MaxInput - 1]) ? MaxInput - 1 : MaxInput)];
+
+        // 訊息裡本來就有這兩個字的話，最後換回來時會拿到別的內容，或拿不存在的編號而丟例外
+        markdown = markdown.Replace(HoldStart.ToString(), "").Replace(HoldEnd.ToString(), "");
+
         var lines = new List<string>();
         var inFence = false;
         foreach (var raw in markdown.ReplaceLineEndings("\n").Split('\n'))

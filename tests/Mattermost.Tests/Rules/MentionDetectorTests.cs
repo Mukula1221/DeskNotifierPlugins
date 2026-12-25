@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DeskNotifier.Plugins.Mattermost.Api;
 using DeskNotifier.Plugins.Mattermost.Rules;
 
@@ -10,6 +11,29 @@ public class MentionDetectorTests
 
     private static bool Mentions(string message, Me me, bool channelWideAllowed = true) =>
         MentionDetector.MentionsMe(message, me, channelWideAllowed);
+
+    // 整合程式的卡片可以有 80 萬個字，每一段都要找有沒有提到自己
+    [Theory]
+    [InlineData("", "[")]
+    [InlineData("", "![")]
+    [InlineData("", "[a](")]
+    [InlineData("a", ".")]
+    public void HugeCards_AreSearchedQuickly(string start, string repeated)
+    {
+        var text = start + string.Concat(Enumerable.Repeat(repeated, 800_000 / repeated.Length)) + " @ming";
+        var watch = Stopwatch.StartNew();
+
+        Assert.True(Mentions(text, Ming()));
+
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    [Theory]
+    [InlineData("@ming....", true)]
+    [InlineData("@ming-_:.", true)]
+    [InlineData("@mingg....", false)]
+    [InlineData("@min....", false)]
+    public void Username_WithTrailingPunctuation(string message, bool expected) => Assert.Equal(expected, Mentions(message, Ming()));
 
     [Theory]
     [InlineData("@ming 幫我看一下", true)]

@@ -495,8 +495,23 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
     private async Task PublishAsync(Post post, Channel channel, MessageCategory category, string? senderFallback, bool isCatchUp, CancellationToken ct)
     {
         var sender = NotificationFactory.SenderName(await FindUserAsync(post.UserId, ct), senderFallback);
-        _context.Publish(NotificationFactory.Create(post, channel, category, sender, OpenUri(channel, post.Id), isCatchUp));
+        _context.Publish(Describe(post, channel, category, sender, isCatchUp));
         _checkpoint = _checkpoint!.WithUnread(new UnreadEntry(post.Id, post.ChannelId, post.RootId, post.CreateAt));
+    }
+
+    // 內容長什麼樣子由發訊息的人決定。讓整次執行失敗的話，重新連線補漏又會碰到同一則，從此收不到通知
+    private NotificationItem Describe(Post post, Channel channel, MessageCategory category, string sender, bool isCatchUp)
+    {
+        var openUri = OpenUri(channel, post.Id);
+        try
+        {
+            return NotificationFactory.Create(post, channel, category, sender, openUri, isCatchUp);
+        }
+        catch (Exception ex)
+        {
+            _context.Log($"訊息 {post.Id} 的內容轉不出來，通知不帶內文：{ex.GetType().Name}");
+            return NotificationFactory.WithoutContent(post, channel, category, sender, openUri, isCatchUp);
+        }
     }
 
     private async Task<User?> FindUserAsync(string userId, CancellationToken ct)

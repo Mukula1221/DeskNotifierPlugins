@@ -331,6 +331,25 @@ public partial class MattermostRunnerTests
         PluginContractChecks.CheckCalls(run.Context);
     }
 
+    // 這則訊息讓整次執行失敗的話，重新連線補漏又會碰到同一則，主程式試幾次就把插件停掉，從此收不到通知
+    [Fact]
+    public async Task Live_MessageThatCannotBeConverted_IsNotifiedWithoutContent_AndTheRunGoesOn()
+    {
+        await using var run = new Harness();
+        await run.StartCaughtUpAsync();
+
+        run.Events.Push(Live(PostOf("p1", "d1", T + 1000, message: null!), "D"));
+        run.Events.Push(Live(PostOf("p2", "d1", T + 2000), "D"));
+        await run.Context.WaitForAsync(c => c.Count(x => x.StartsWith("Publish")) == 2);
+
+        var item = run.Context.Items[0];
+        Assert.Equal("p1", item.Id);
+        Assert.Equal("華 陳 私訊你", item.Title);
+        Assert.Equal("傳了一則訊息", item.Body);
+        Assert.Null(item.Content);
+        Assert.Contains(run.Context.Calls, c => c.StartsWith("Log") && c.Contains("p1"));
+    }
+
     [Fact]
     public async Task Live_IgnoredMessage_StillAdvancesCheckpoint()
     {

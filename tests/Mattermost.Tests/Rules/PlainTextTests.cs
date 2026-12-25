@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DeskNotifier.Plugins.Mattermost.Rules;
 
 namespace DeskNotifier.Plugins.Mattermost.Tests.Rules;
@@ -50,6 +51,35 @@ public class PlainTextTests
             """;
 
         Assert.Equal("上線通知\n引用 別人 的話\n再一層\n- 第一項\n1. 第二項\nvar x = **y**;\n欄位 | 值\n版本 | 1.2", PlainText.FromMarkdown(markdown));
+    }
+
+    // 轉換時用 U+E000 和 U+E001 夾著編號暫放程式碼。訊息裡自己帶這兩個字的話，會去拿不存在的編號
+    [Theory]
+    [InlineData("\uE0005\uE001", "5")]
+    [InlineData("\uE000999999999999\uE001", "999999999999")]
+    [InlineData("\uE000\u0665\uE001", "\u0665")]
+    [InlineData("`a` \uE0000\uE001", "a 0")]
+    public void HoldMarksInTheMessage_AreDropped(string markdown, string plain) => Assert.Equal(plain, PlainText.FromMarkdown(markdown));
+
+    // 整合程式的卡片可以有 80 萬個字，全部拿去轉的話要好幾分鐘
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("**a ")]
+    [InlineData("[a](")]
+    public void HugeCards_AreConvertedQuickly(string repeated)
+    {
+        var watch = Stopwatch.StartNew();
+
+        PlainText.FromMarkdown(string.Concat(Enumerable.Repeat(repeated, 800_000 / repeated.Length)) + "x");
+
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public void LongMessage_KeepsTheStart_WithoutSplittingEmoji()
+    {
+        Assert.Equal(new string('字', PlainText.MaxInput), PlainText.FromMarkdown(new string('字', PlainText.MaxInput + 1)));
+        Assert.Equal(new string('字', PlainText.MaxInput - 1), PlainText.FromMarkdown(new string('字', PlainText.MaxInput - 1) + "😀"));
     }
 
     [Fact]

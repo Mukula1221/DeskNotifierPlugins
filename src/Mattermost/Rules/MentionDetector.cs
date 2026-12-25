@@ -20,7 +20,8 @@ internal static class MentionDetector
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // [文字](網址 "標題")：網址和標題不比對，顯示的文字要比對（notification_test.go:1235）
-    private static readonly Regex InlineLink = new(@"!?\[([^\]]*)\]\([^)]*\)", RegexOptions.Compiled);
+    // 用 NonBacktracking：整合程式的卡片可以有 80 萬個字，一長串 [ 用一般的比對方式要好幾分鐘
+    private static readonly Regex InlineLink = new(@"!?\[([^\]]*)\]\([^)]*\)", RegexOptions.NonBacktracking);
 
     public static bool MentionsMe(string message, Me me, bool channelWideAllowed)
     {
@@ -29,11 +30,12 @@ internal static class MentionDetector
         var keywords = BuildKeywords(me, channelWideAllowed);
         if (keywords.Count == 0) return false;
         var nonAsciiKeywords = keywords.Where(k => k.Any(c => c > 127)).ToList();
+        var longest = keywords.Max(k => k.Length);
 
         foreach (var segment in ExtractTextSegments(message))
         foreach (var word in SplitWords(segment))
         {
-            if (WordMentions(word, keywords, nonAsciiKeywords)) return true;
+            if (WordMentions(word, keywords, nonAsciiKeywords, longest)) return true;
         }
         return false;
     }
@@ -238,7 +240,7 @@ internal static class MentionDetector
     }
 
     // mention_parser_standard.go:30-129。伺服器用全頻道成員的關鍵字比，插件只有自己的，差別見筆記
-    private static bool WordMentions(string word, HashSet<string> keywords, List<string> nonAsciiKeywords)
+    private static bool WordMentions(string word, HashSet<string> keywords, List<string> nonAsciiKeywords, int longest)
     {
         // :smile: 這種當表情符號，跳過
         if (word.Length > 1 && word[0] == ':' && word[^1] == ':') return false;
@@ -248,11 +250,11 @@ internal static class MentionDetector
 
         if (Matches(word, keywords)) return true;
 
-        var withoutSuffix = word;
-        while (withoutSuffix.Length > 0 && withoutSuffix[^1] is '.' or '-' or ':' or '_')
+        // 比最長的關鍵字還長就不可能一樣，不用比。後面接幾十萬個點的字，每退一個就複製一次會很慢
+        for (var end = word.Length; end > 0 && word[end - 1] is '.' or '-' or ':' or '_';)
         {
-            withoutSuffix = withoutSuffix[..^1];
-            if (Matches(withoutSuffix, keywords)) return true;
+            end--;
+            if (end <= longest && Matches(word[..end], keywords)) return true;
         }
 
         var isSystemMention = ChannelWideKeywords.Contains(word, StringComparer.OrdinalIgnoreCase);
