@@ -67,6 +67,21 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.Equal(0, _server.SignInAttempts);
     }
 
+    // MimeKit 5.1.0 以前讀這種寄件人，逗號多一倍時間變成四倍（GHSA-37vp-jm53-prgg），一封要 1 秒。寄信的人就做得到。
+    // 標頭超過 16 KB 時 MimeKit 整個不讀，所以剛好放在上限以內
+    [Fact]
+    public async Task SendersWithManyCommas_AreReadQuickly()
+    {
+        var sender = string.Concat(Enumerable.Repeat("a,", 7_900)) + "x@example.com";
+        _server.AddFolder("INBOX").Add([.. Enumerable.Range(1, 20).Select(uid => new FakeMail((uint)uid, "Report", null, sender))]);
+        var client = await SignedInAsync();
+        var watch = Stopwatch.StartNew();
+
+        Assert.Equal(20, (await client.FetchNewAsync("INBOX", 1, 200, Ct)).Count);
+
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
     [Fact]
     public async Task Folders_ComeWithRoleParentAndCanOpen()
     {
