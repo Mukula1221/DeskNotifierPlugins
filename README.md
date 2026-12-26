@@ -67,11 +67,11 @@ Mail2000 插件打包時，把 `src/Mattermost/Mattermost.csproj` 換成 `src/Ma
 
 1. 抓 `desk-notifier` 的 `main`，再照 `desk-notifier` 的 `DeskKitVersion` 抓 `deskkit` 同一版的標籤。
 2. 編譯，跑全部測試。
-3. 只有 Windows：打包每個插件。
+3. 只有 Windows：查套件的作者有沒有公布新的漏洞，打包每個插件。
 
 打包好的 `.dnplugin` 在那次執行頁面最下面的「Artifacts」，名稱就是檔名。在 Desk Notifier 打開「設定」的開發者選項「允許從檔案安裝沒有簽章的插件」，再到「插件」畫面按「從檔案安裝…」就能裝。這些檔只給驗收用，90 天後會被 GitHub 刪掉。
 
-CI 每天也會自己跑一次，不打包。沒有人改程式的時候，用到的套件公布了漏洞，編譯也會失敗，錯誤代碼是 NU1901 到 NU1904。升級那個套件，再發布一次插件。
+CI 每天也會自己跑一次，不打包。沒有人改程式的時候，用到的套件公布了漏洞，編譯也會失敗，錯誤代碼是 NU1901 到 NU1904。套件的作者先公布、GitHub 的漏洞資料庫還沒收的，是「套件的作者有沒有公布新的漏洞」失敗，會列出修好的版本和說明的網址。升級那個套件，再發布一次插件。
 
 Dependabot 只檢查 GitHub Actions 的新版。NuGet 套件查不了，因為 Dependabot 看不到旁邊的 `desk-notifier` 和 `deskkit`。想知道哪些套件有新版，自己執行 `dotnet list package --outdated`。
 

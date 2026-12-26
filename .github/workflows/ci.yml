@@ -66,6 +66,14 @@ jobs:
         shell: bash
         run: dotnet build DeskNotifier.Plugins.slnx
 
+      # 編譯時的漏洞檢查只看 GitHub 的漏洞資料庫。套件作者自己公布的，資料庫可能晚好幾天才收
+      - name: 套件的作者有沒有公布新的漏洞
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- check-advisories src
+
       # 用 pwsh 跑，和 desk-notifier 一樣：從 Git Bash 啟動的程式不受檔案權限限制
       - name: 測試
         shell: pwsh
