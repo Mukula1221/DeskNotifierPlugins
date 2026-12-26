@@ -12,5 +12,7 @@
     <IsPackable>false</IsPackable>
     <!-- 執行檔會公開，不能留下編譯電腦的資料夾路徑和帳號名稱 -->
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+    <!-- .pdb 會記下 repo 的資料夾路徑，PathMap 換不掉，所以正式版不產生 -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
 </Project>
