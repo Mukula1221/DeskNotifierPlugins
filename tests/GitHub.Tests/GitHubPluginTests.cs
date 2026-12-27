@@ -30,6 +30,8 @@ public class GitHubPluginTests
         Assert.Equal(["照 GitHub 每個 repo 的 Watch 設定", "只通知我參與的"], fields[3].Choices.Select(c => c.Label));
         Assert.Equal(["PR 有新的 commit", "Actions 成功、取消"], fields[4].Choices.Where(c => !fields[4].Default.Contains($"\"{c.Value}\"")).Select(c => c.Label));
         Assert.Equal(Bench.EveryTopic, fields[4].Choices.Select(c => c.Value));
+        Assert.Equal("要到 GitHub 的 Settings → Notifications 選「On GitHub」才收得到。沒有 Watch 的 repo，只會通知你參與的。", fields[3].Help);
+        Assert.Equal("Actions 的結果要 Watch 那個 repo，再到 GitHub 的 Settings → Notifications → Actions 選「On GitHub」。要收成功的，取消同一個選單的「Only notify for failed workflows」。", fields[4].Help);
     }
 
     [Fact]

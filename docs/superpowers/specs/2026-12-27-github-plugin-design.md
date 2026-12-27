@@ -19,7 +19,8 @@
 - 〔Claude 定〕一次請好幾個團隊 review 時，GitHub 每個團隊各記一筆，只通知一則。有直接請你的話，寫「請你 review」。
 - 〔Claude 定〕同步已讀之前，先問那個 PR 有沒有還沒看過的新動靜，有的話先不標。GitHub 只能整個 PR 一起標，不先問的話，剛好進來的留言就不會通知。
 - 〔Claude 定〕「載入清單」列三種 repo：自己有權限的、Watch 的、最近收過通知的。只列 Watch 的話，沒有 Watch 任何 repo 的人會看到空的清單。
-- 〔沒查〕收件匣有通知時的真實回應。用真的帳號連過，那個帳號的收件匣是空的，所以每一筆的欄位只比對了官方文件，驗收時確認。GraphQL 用公開 repo 的 19 個 issue 和 PR 實際查過，都讀得懂。
+- 〔查過〕Actions 失敗的那一筆，欄位和標題的寫法跟程式讀的一樣。2026-12-28 用真的帳號收到一筆，插件一分鐘內就通知。
+- 〔沒查〕其他種類的通知，收件匣的真實回應。每一筆的欄位只比對了官方文件，驗收時確認。GraphQL 用公開 repo 的 19 個 issue 和 PR 實際查過，都讀得懂。
 - 〔沒查〕在網頁讀過之後，收件匣多久會更新。
 - 〔沒查〕只勾 `notifications` 的 token，能不能查到公開 repo 誰做了什麼。查不到時只寫標題，通知照跳。
 
@@ -35,7 +36,7 @@
 - 「只通知我參與的」由插件自己過濾：原因是 `subscribed`（因為 Watch 才收到）的不通知。不用 API 的 `participating` 參數，因為 Actions 失敗和安全警示可能會一起被濾掉〔Claude 定・使用者看過 12/27〕。
 - 想多收某個 repo 的事，到 GitHub 那個 repo 的 Watch 選單改。
 - GitHub 從 2025 年 5 月起不會自動 Watch 新的 repo〔查過：[公告](https://github.blog/changelog/2025-05-22-sunset-of-automatic-watching-of-repositories-and-teams/)〕，自己開的也一樣〔查過：一個有 6 個 repo 的帳號，Watch 是 0 個〕。沒有 Watch 的 repo，只有你參與的事會進收件匣，在插件勾了那個 repo 也一樣。
-- Actions 的結果要 Watch 那個 repo，再到 GitHub 的 Settings → Notifications → System → Actions 選「On GitHub」，才會進收件匣〔查過：[Managing GitHub Actions notifications](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications)〕。
+- Actions 的結果要 Watch 那個 repo，再到 GitHub 的 Settings → Notifications → System → Actions 選「On GitHub」，才會進收件匣。同一個選單勾了「Only notify for failed workflows」時，只有失敗的會進來，Email 和 On GitHub 共用這個勾選〔查過：[Managing GitHub Actions notifications](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications)，和 GitHub 的設定頁〕。
 - GitHub 的 Settings → Notifications 要打開「On GitHub」，收件匣才會有東西〔查過：[Configuring notifications](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications)〕。只開 Email 的話，插件什麼都收不到。
 
 ## 要通知的事
@@ -75,10 +76,12 @@
 | GitHub 網址 | 公司自己架的 GitHub Enterprise 才要改。 |
 | Token | 要 classic token，權限勾 notifications。要看私人 repo 的內容，再勾 repo。 |
 | 多久查一次 | |
-| 通知範圍 | 沒有 Watch 的 repo，只會通知你參與的。 |
-| 要通知的事 | |
+| 通知範圍 | 要到 GitHub 的 Settings → Notifications 選「On GitHub」才收得到。沒有 Watch 的 repo，只會通知你參與的。 |
+| 要通知的事 | Actions 的結果要 Watch 那個 repo，再到 GitHub 的 Settings → Notifications → Actions 選「On GitHub」。要收成功的，取消同一個選單的「Only notify for failed workflows」。 |
 | Repo | |
 | 已讀狀態同步到 GitHub | 同一個 issue 或 PR 的通知都看過，才會標成已讀。 |
+
+- 設定畫面要寫出 GitHub 網站上要打開什麼〔使用者定 12/28〕。寫在「通知範圍」和「要通知的事」底下〔Claude 定：沒選「On GitHub」時什麼都收不到，「測試連線」卻會成功，從畫面看不出原因〕。
 
 通知的寫法是〔Claude 定・使用者看過 12/27〕，句型照 Mattermost 插件。主程式會在標題前面加「GitHub：」：
 

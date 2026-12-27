@@ -39,9 +39,9 @@ public sealed class GitHubPlugin : PollingNotifierPlugin
         {
             IsRequired = true, Default = "server",
             Choices = [new("server", "照 GitHub 每個 repo 的 Watch 設定"), new("mine", "只通知我參與的")],
-            Help = "沒有 Watch 的 repo，只會通知你參與的。",
+            Help = "要到 GitHub 的 Settings → Notifications 選「On GitHub」才收得到。沒有 Watch 的 repo，只會通知你參與的。",
         },
-        GitHubTopics.All.Field,
+        GitHubTopics.All.Field with { Help = "Actions 的結果要 Watch 那個 repo，再到 GitHub 的 Settings → Notifications → Actions 選「On GitHub」。要收成功的，取消同一個選單的「Only notify for failed workflows」。" },
         .. ProjectFilter.Fields("Repo", " repo"),
         new("syncRead", "已讀狀態同步到 GitHub", FieldKind.Toggle) { Help = "同一個 issue 或 PR 的通知都看過，才會標成已讀。" },
     ];
