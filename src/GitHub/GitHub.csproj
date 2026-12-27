@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 沒有設 AssemblyName：打包指令要求專案名稱等於主檔名稱，所以編出來是 GitHub.dll -->
+    <RootNamespace>DeskNotifier.Plugins.GitHub</RootNamespace>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
+    <InternalsVisibleTo Include="GitHub.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/*.cs" LinkBase="Shared" />
+    <!-- 留言也是 Markdown，轉成一行純文字的規則和 Mattermost 一樣，用同一個檔案 -->
+    <Compile Include="../Mattermost/Rules/PlainText.cs" Link="Shared/PlainText.cs" />
+    <EmbeddedResource Include="../Mattermost/Rules/emoji.tsv" LogicalName="DeskNotifier.Plugins.Mattermost.emoji.tsv" />
+  </ItemGroup>
+</Project>
