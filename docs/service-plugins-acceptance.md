@@ -8,7 +8,7 @@
 
 自動測試涵蓋：每一種事的標題和開關、新舊兩種格式的回應、離線補漏、不重複通知、在網頁上處理過會變已讀、主機出錯時的說明、換成別人的帳號時重新開始。測試用的是假主機。下面要用真的服務確認，每一項填「通過」或「不通過」。
 
-更新日期：2026-12-27。
+更新日期：2026-12-28。
 
 ## 時間不夠時先測這些
 
@@ -34,7 +34,7 @@
    dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/GitHub/GitHub.csproj --output artifacts
    ```
 
-   做出 `artifacts` 裡的 `GitLab-0.1.0.dnplugin`、`Jira-0.2.0.dnplugin`、`GitHub-0.1.1.dnplugin`。
+   做出 `artifacts` 裡的 `GitLab-1.0.0.dnplugin`、`Jira-1.0.0.dnplugin`、`GitHub-1.0.0.dnplugin`。
 
 2. 到 Desk Notifier 的「設定」，捲到最下面，打開「開發者」的「允許從檔案安裝沒有簽章的插件」，按「允許」。
 3. 到「插件」畫面按「從檔案安裝…」，三個檔各裝一次。都裝好後按畫面上方的「重新啟動」。
