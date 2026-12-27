@@ -53,19 +53,15 @@ internal static class NotificationFactory
     // 「的」後面直接接英文名稱時空一格，例如「的 Sprint」
     private static string Joined(IReadOnlyList<string> names) => (char.IsAscii(names[0][0]) ? " " : "") + string.Join('、', names);
 
-    // 內容長什麼樣子由寫的人決定。轉不了的那一則顯示 Jira 原本的文字，不影響其他的
+    // 沒有轉好的 HTML，或轉換不了時，顯示 Jira 原本的文字
     private static (string Markdown, string Plain) Convert(string html, string raw, Action<string> log)
     {
-        if (html.Length == 0) return (TextTools.EscapeMarkdownLines(raw), raw);
-        try
+        (string, string) Original() => (TextTools.EscapeMarkdownLines(raw), raw);
+        return Contents.Convert(() =>
         {
+            if (html.Length == 0) return Original();
             var converted = HtmlToMarkdown.Convert(html.Length > MaxHtml ? html[..MaxHtml] : html);
             return (converted.Markdown, converted.PlainText);
-        }
-        catch (Exception e)
-        {
-            log($"一則內容轉換不了，改顯示原本的文字：{e.GetType().Name}");
-            return (TextTools.EscapeMarkdownLines(raw), raw);
-        }
+        }, Original, log);
     }
 }

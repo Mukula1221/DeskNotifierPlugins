@@ -5,9 +5,13 @@ namespace DeskNotifier.Plugins.GitHub.Rules;
 
 internal static class NotificationFactory
 {
-    public static NotificationItem Create(Uri server, Happening what) => new(
-        what.Id, what.Title, Contents.Body(what.Subject, TextTools.Preview(PlainText.FromMarkdown(what.Text))), what.At, new Uri(server, what.Path), GitHubTopics.KindOf(what.Topic), IsCatchUp: false)
+    public static NotificationItem Create(Uri server, Happening what, Action<string> log)
     {
-        Content = Contents.Markdown(what.Text),
-    };
+        var preview = Contents.Convert(() => TextTools.Preview(PlainText.FromMarkdown(what.Text)), () => "", log);
+        return new NotificationItem(
+            what.Id, what.Title, Contents.Body(what.Subject, preview), what.At, new Uri(server, what.Path), GitHubTopics.KindOf(what.Topic), IsCatchUp: false)
+        {
+            Content = Contents.Markdown(what.Text),
+        };
+    }
 }

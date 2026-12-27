@@ -34,7 +34,7 @@
    dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/GitHub/GitHub.csproj --output artifacts
    ```
 
-   做出 `artifacts` 裡的 `GitLab-1.0.0.dnplugin`、`Jira-1.0.0.dnplugin`、`GitHub-1.0.0.dnplugin`。
+   `artifacts` 裡會多三個 `.dnplugin` 檔，檔名是「專案名稱-版本」。
 
 2. 到 Desk Notifier 的「設定」，捲到最下面，打開「開發者」的「允許從檔案安裝沒有簽章的插件」，按「允許」。
 3. 到「插件」畫面按「從檔案安裝…」，三個檔各裝一次。都裝好後按畫面上方的「重新啟動」。

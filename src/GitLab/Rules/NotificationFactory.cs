@@ -9,9 +9,9 @@ namespace DeskNotifier.Plugins.GitLab.Rules;
 internal static class NotificationFactory
 {
     /// <param name="project">不屬於專案的事是 null。</param>
-    public static NotificationItem Create(Uri server, Project? project, Happening what)
+    public static NotificationItem Create(Uri server, Project? project, Happening what, Action<string> log)
     {
-        var preview = TextTools.Preview(PlainText.FromMarkdown(what.Text));
+        var preview = Contents.Convert(() => TextTools.Preview(PlainText.FromMarkdown(what.Text)), () => "", log);
 
         // IsCatchUp 由 PollingNotifierPlugin 決定，這裡填什麼都會被蓋掉
         return new NotificationItem(
