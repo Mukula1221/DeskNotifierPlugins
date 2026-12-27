@@ -18,7 +18,8 @@
 - 〔Claude 定〕看不到內容的 PR（token 沒勾 `repo` 的私人 repo），「有人請你 review」只說一次，之後的更新寫「有新動靜」。GitHub 給的原因不會變，每次照寫的話，別人留言也會寫成請你 review。討論區和 commit 的「提到你」也一樣。
 - 〔Claude 定〕一次請好幾個團隊 review 時，GitHub 每個團隊各記一筆，只通知一則。有直接請你的話，寫「請你 review」。
 - 〔Claude 定〕同步已讀之前，先問那個 PR 有沒有還沒看過的新動靜，有的話先不標。GitHub 只能整個 PR 一起標，不先問的話，剛好進來的留言就不會通知。
-- 〔沒查〕真的收件匣回應。這支 API 一定要 token，所以只比對了官方文件和 GraphQL 規格，沒有實際打過，驗收時確認。
+- 〔Claude 定〕「載入清單」列三種 repo：自己有權限的、Watch 的、最近收過通知的。只列 Watch 的話，沒有 Watch 任何 repo 的人會看到空的清單。
+- 〔沒查〕收件匣有通知時的真實回應。用真的帳號連過，那個帳號的收件匣是空的，所以每一筆的欄位只比對了官方文件，驗收時確認。GraphQL 用公開 repo 的 19 個 issue 和 PR 實際查過，都讀得懂。
 - 〔沒查〕在網頁讀過之後，收件匣多久會更新。
 - 〔沒查〕只勾 `notifications` 的 token，能不能查到公開 repo 誰做了什麼。查不到時只寫標題，通知照跳。
 
@@ -33,6 +34,8 @@
 
 - 「只通知我參與的」由插件自己過濾：原因是 `subscribed`（因為 Watch 才收到）的不通知。不用 API 的 `participating` 參數，因為 Actions 失敗和安全警示可能會一起被濾掉〔Claude 定・使用者看過 12/27〕。
 - 想多收某個 repo 的事，到 GitHub 那個 repo 的 Watch 選單改。
+- GitHub 從 2025 年 5 月起不會自動 Watch 新的 repo〔查過：[公告](https://github.blog/changelog/2025-05-22-sunset-of-automatic-watching-of-repositories-and-teams/)〕，自己開的也一樣〔查過：一個有 6 個 repo 的帳號，Watch 是 0 個〕。沒有 Watch 的 repo，只有你參與的事會進收件匣，在插件勾了那個 repo 也一樣。
+- Actions 的結果要 Watch 那個 repo，再到 GitHub 的 Settings → Notifications → System → Actions 選「On GitHub」，才會進收件匣〔查過：[Managing GitHub Actions notifications](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications)〕。
 - GitHub 的 Settings → Notifications 要打開「On GitHub」，收件匣才會有東西〔查過：[Configuring notifications](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications)〕。只開 Email 的話，插件什麼都收不到。
 
 ## 要通知的事
@@ -72,7 +75,7 @@
 | GitHub 網址 | 公司自己架的 GitHub Enterprise 才要改。 |
 | Token | 要 classic token，權限勾 notifications。要看私人 repo 的內容，再勾 repo。 |
 | 多久查一次 | |
-| 通知範圍 | |
+| 通知範圍 | 沒有 Watch 的 repo，只會通知你參與的。 |
 | 要通知的事 | |
 | Repo | |
 | 已讀狀態同步到 GitHub | 同一個 issue 或 PR 的通知都看過，才會標成已讀。 |
@@ -148,7 +151,7 @@
 | `EventsPerThread` | 20 件 | 一個 issue 或 PR 看最近的幾件事，所以一輪最多通知這麼多則 |
 | `Slack` | 1 分鐘 | 收件匣的時間和事情發生的時間會差一點，往前多看多久 |
 | `SameAction` | 2 分鐘 | 同一個人的兩件事，差多久以內算同一次動作 |
-| `ListedRepos` | 3000 個 | 設定畫面「載入清單」最多列幾個 repo |
+| `ListedRepos` | 1000 個 | 設定畫面「載入清單」最多列幾個 repo，先列最近有人推 commit 的。一頁 100 個大約要 1 秒，主程式最多等 30 秒 |
 
 ## 已知限制
 

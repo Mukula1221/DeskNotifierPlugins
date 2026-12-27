@@ -27,6 +27,6 @@ internal interface IGitHubApi : IDisposable
     /// <returns>有新動靜而沒有標時是 false。那一筆不在了也算標好了。</returns>
     Task<bool> MarkReadAsync(string threadId, DateTimeOffset upTo, CancellationToken ct);
 
-    /// <summary>我 Watch 的 repo，加上最近收過通知的。</summary>
+    /// <summary>可能會通知我的 repo：最近收過通知的、Watch 的、有權限的。</summary>
     Task<IReadOnlyList<string>> GetReposAsync(CancellationToken ct);
 }

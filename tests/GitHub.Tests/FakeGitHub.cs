@@ -56,6 +56,10 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
     public List<FakeSubject> Subjects { get; } = [];
     public List<FakeThread> Threads { get; } = [];
     public List<string> WatchedRepos { get; } = [];
+
+    /// <summary>自己開的、被加成協作者的、組織裡看得到的。最近有人推 commit 的在前面。</summary>
+    public List<string> MyRepos { get; } = [];
+
     public Dictionary<long, object> Releases { get; } = [];
 
     public DateTimeOffset Now => time.GetUtcNow() + ClockAhead;
@@ -115,6 +119,7 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
             ("GET", "user") => Ok(new { login = Login, id = UserId }),
             ("GET", "notifications") => Inbox(request),
             ("GET", "user/subscriptions") => Page(request, WatchedRepos.Select(r => (object)Repo(r))),
+            ("GET", "user/repos") when request.Query("sort") == "pushed" => Page(request, MyRepos.Select(r => (object)Repo(r))),
             ("GET", var path) when OneThread().Match(path) is { Success: true } m && Threads.Find(t => t.Id == m.Groups[1].Value) is { } thread => Ok(ThreadJson(thread)),
             ("PATCH", var path) when OneThread().Match(path) is { Success: true } m && Threads.Find(t => t.Id == m.Groups[1].Value) is { } thread => MarkRead(thread),
             ("GET", var path) when OneRelease().Match(path) is { Success: true } m && Releases.TryGetValue(long.Parse(m.Groups[1].Value), out var release) => Ok(release),

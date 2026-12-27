@@ -106,12 +106,16 @@ internal sealed partial class GitHubApi : IGitHubApi
         using (var inbox = Read(await GetAsync($"notifications?all=true&per_page={InboxPageSize}", ct)))
             repos.UnionWith(inbox.RootElement.Items().Select(t => t.Child("repository").Text("full_name")).Where(n => n.Length > 0));
 
-        for (var page = 1; repos.Count < Limits.ListedRepos; page++)
+        // GitHub 不會自動 Watch 新的 repo，自己開的也一樣，所以有權限的也要列
+        foreach (var list in new[] { "user/subscriptions?", "user/repos?sort=pushed&" })
         {
-            var reply = await GetAsync($"user/subscriptions?per_page={RepoPageSize}&page={page}", ct);
-            using var doc = Read(reply);
-            repos.UnionWith(doc.RootElement.Items().Select(r => r.Text("full_name")).Where(n => n.Length > 0));
-            if (!HasNextPage(reply)) break;
+            for (var page = 1; repos.Count < Limits.ListedRepos; page++)
+            {
+                var reply = await GetAsync($"{list}per_page={RepoPageSize}&page={page}", ct);
+                using var doc = Read(reply);
+                repos.UnionWith(doc.RootElement.Items().Select(r => r.Text("full_name")).Where(n => n.Length > 0));
+                if (!HasNextPage(reply)) break;
+            }
         }
 
         return [.. repos];

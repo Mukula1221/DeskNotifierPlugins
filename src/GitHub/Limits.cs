@@ -12,8 +12,8 @@ internal static class Limits
     /// <summary>一個 issue 或 PR 看最近的幾件事。</summary>
     public const int EventsPerThread = 20;
 
-    /// <summary>設定畫面「載入清單」最多列幾個 repo。</summary>
-    public const int ListedRepos = 3000;
+    /// <summary>設定畫面「載入清單」最多列幾個 repo。一頁 100 個大約要 1 秒，主程式最多等 30 秒。</summary>
+    public const int ListedRepos = 1000;
 
     /// <summary>收件匣的時間和事情發生的時間會差一點，往前多看這麼久。</summary>
     public static readonly TimeSpan Slack = TimeSpan.FromMinutes(1);

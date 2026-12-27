@@ -34,7 +34,7 @@
    dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/GitHub/GitHub.csproj --output artifacts
    ```
 
-   做出 `artifacts` 裡的 `GitLab-0.1.0.dnplugin`、`Jira-0.2.0.dnplugin`、`GitHub-0.1.0.dnplugin`。
+   做出 `artifacts` 裡的 `GitLab-0.1.0.dnplugin`、`Jira-0.2.0.dnplugin`、`GitHub-0.1.1.dnplugin`。
 
 2. 到 Desk Notifier 的「設定」，捲到最下面，打開「開發者」的「允許從檔案安裝沒有簽章的插件」，按「允許」。
 3. 到「插件」畫面按「從檔案安裝…」，三個檔各裝一次。都裝好後按畫面上方的「重新啟動」。
@@ -153,12 +153,13 @@
 準備：
 
 - 一個測試 repo，和另一個 GitHub 帳號。
-- 到 GitHub 的 Settings → Notifications，Watching 和 Participating 都要打開「On GitHub」。只開 Email 的話，插件什麼都收不到。
+- 到 GitHub 的 Settings → Notifications，Watching 和 Participating 都要打開「On GitHub」。只開 Email 的話，插件什麼都收不到。同一頁 System 底下的 Actions 也選「On GitHub」，第 7 項才會跳。
+- 在測試 repo 右上角按 Watch，選 All Activity。GitHub 不會自動 Watch 新的 repo，自己開的也一樣。
 - 在 GitHub 的 Settings → Developer settings → Personal access tokens → Tokens (classic) 建一把 token，權限勾 `notifications`。測試 repo 是私人的話，再勾 `repo`。
 
 1. **連線**
-   - 做：填 token，按「測試連線」。有 `github_pat_` 開頭的 token 的話，也貼上去按一次。
-   - 預期：第一次成功。第二次寫「GitHub 的通知只能用 classic token，這把是 fine-grained token」。
+   - 做：填 token，按「測試連線」。有 `github_pat_` 開頭的 token 的話，也貼上去按一次。換回正確的 token，「Repo」選「只有勾選的 repo」，按「載入清單」。測完改回「全部」。
+   - 預期：第一次成功。第二次寫「GitHub 的通知只能用 classic token，這把是 fine-grained token」。清單列得出自己的和組織的 repo，照擁有者分層。
    - 結果：
 
 2. **請你 review**

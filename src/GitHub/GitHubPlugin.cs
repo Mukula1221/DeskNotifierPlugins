@@ -39,6 +39,7 @@ public sealed class GitHubPlugin : PollingNotifierPlugin
         {
             IsRequired = true, Default = "server",
             Choices = [new("server", "照 GitHub 每個 repo 的 Watch 設定"), new("mine", "只通知我參與的")],
+            Help = "沒有 Watch 的 repo，只會通知你參與的。",
         },
         GitHubTopics.All.Field,
         .. ProjectFilter.Fields("Repo", " repo"),

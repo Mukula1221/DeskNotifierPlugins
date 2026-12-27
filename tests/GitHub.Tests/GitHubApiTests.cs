@@ -206,16 +206,41 @@ public class GitHubApiTests
         Assert.True(await api.MarkReadAsync(thread.Id, thread.UpdatedAt, CancellationToken.None));
     }
 
-    // 沒有 Watch 但是收過通知的 repo 也要選得到
+    // 有權限的、Watch 別人的、只收過通知的都要選得到
     [Fact]
-    public async Task Repos_AreTheWatchedOnes_AndThoseInTheInbox()
+    public async Task Repos_AreAllThatMayNotifyYou_EachListedOnce()
     {
         _host.WatchedRepos.AddRange(Enumerable.Range(1, 120).Select(i => $"shop/r{i}"));
+        _host.MyRepos.AddRange(["ming/notes", "Shop/R1"]);
         _host.ReadOnTheWeb(_host.Notify(_host.AddPullRequest(12, repo: "other/thing"), "mention"));
         using var api = Create();
 
         var repos = await api.GetReposAsync(CancellationToken.None);
 
-        Assert.Equal((121, true, true), (repos.Count, repos.Contains("shop/r120"), repos.Contains("other/thing")));
+        Assert.Equal(122, repos.Count);
+        Assert.Subset(repos.ToHashSet(), new HashSet<string>(["shop/r1", "shop/r120", "ming/notes", "other/thing"]));
+    }
+
+    // GitHub 不會自動 Watch 新的 repo，自己開的也一樣
+    [Fact]
+    public async Task Repos_WhenNothingIsWatched_AreYourOwn()
+    {
+        _host.MyRepos.AddRange(["ming/notes", "lab/try"]);
+        using var api = Create();
+
+        Assert.Equal(["lab/try", "ming/notes"], (await api.GetReposAsync(CancellationToken.None)).Order());
+    }
+
+    // 設定畫面最多等 30 秒，一頁大約要 1 秒
+    [Fact]
+    public async Task Repos_TooManyToList_StopsInTime_AndKeepsTheRecentOnes()
+    {
+        _host.MyRepos.AddRange(Enumerable.Range(1, 1200).Select(i => $"big/r{i}"));
+        using var api = Create();
+
+        var repos = await api.GetReposAsync(CancellationToken.None);
+
+        Assert.Equal((1000, true, false), (repos.Count, repos.Contains("big/r1"), repos.Contains("big/r1200")));
+        Assert.InRange(_host.Requests.Count, 1, 15);
     }
 }
