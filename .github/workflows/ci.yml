@@ -7,7 +7,7 @@ on:
     branches: ['**']
   # fork 來的 PR 只有讀取權限，也拿不到 secret。不要改成 pull_request_target，那會讓別人的程式碼拿到寫入權限
   pull_request:
-  # 每天跑一次，不打包。沒有人改程式的時候，用到的套件也可能公布新的漏洞，編譯就會失敗。
+  # 每天在 Windows 跑一次，不打包。沒有人改程式的時候，用到的套件也可能公布新的漏洞，編譯就會失敗。
   # GitHub 只在預設分支跑，而且公開的 repo 60 天沒有活動會自動停掉，要到 Actions 頁面重新打開
   schedule:
     - cron: "57 3 * * *"
@@ -27,7 +27,8 @@ jobs:
       # 一個系統失敗時，另一個也要跑完，才知道是不是只有一邊有問題
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # 每天那一次只查漏洞，和作業系統無關。GitHub 常常沒有 Mac 可以分配，等不到也算失敗，真的有漏洞時反而看不出來
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
