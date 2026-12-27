@@ -84,10 +84,28 @@ jobs:
         if: runner.os == 'Windows' && github.event_name != 'schedule'
         shell: bash
         run: |
+          dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/GitHub/GitHub.csproj --output artifacts
+          dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/GitLab/GitLab.csproj --output artifacts
+          dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Jira/Jira.csproj --output artifacts
           dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mail2000/Mail2000.csproj --output artifacts
           dotnet run --project ../desk-notifier/src/DeskNotifier.Release -- src/Mattermost/Mattermost.csproj --output artifacts
 
       # archive: false 直接上傳檔案本身，下載下來就能裝。一次只能傳一個檔，檔名有版本號，所以用萬用字元各抓一個
+      - if: runner.os == 'Windows' && github.event_name != 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/GitHub-*.dnplugin
+          archive: false
+      - if: runner.os == 'Windows' && github.event_name != 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/GitLab-*.dnplugin
+          archive: false
+      - if: runner.os == 'Windows' && github.event_name != 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: artifacts/Jira-*.dnplugin
+          archive: false
       - if: runner.os == 'Windows' && github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
