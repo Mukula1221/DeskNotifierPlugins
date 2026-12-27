@@ -30,7 +30,7 @@
 
 1. 專案自己的設定。
 2. 是 Global 的話，看它所在的群組，再往上一層一層找，用第一個不是 Global 的。
-3. 都是 Global，用你帳號的全域設定。
+3. 都是 Global，用你帳號的全域設定。沒改過的帳號是 Participate〔查過：[`user.rb`](https://gitlab.com/gitlab-org/gitlab/-/blob/master/app/models/user.rb) 的 `DEFAULT_NOTIFICATION_LEVEL`〕。
 
 每個等級通知哪些事〔查過：[官方對照表](https://docs.gitlab.com/user/profile/notifications/#issue-merge-request-and-epic-events)和上面那個程式〕：
 
@@ -85,10 +85,12 @@ GitLab 的 Custom 還有幾項插件做不到，因為待辦和動態都沒有�
 | GitLab 網址 | |
 | Token | 在 GitLab 的 Edit profile → Access → Personal access tokens 建立，權限勾 read_api。 |
 | 多久查一次 | |
-| 通知範圍 | 照 GitLab 的設定時，設成 Disabled 的專案不會通知。 |
+| 通知範圍 | 照 GitLab 的設定時，你沒參與的 issue 和 MR，要在專案的鈴鐺選 Watch，或在 Custom 勾起來才會通知。選 Disabled 就全部不通知。不想改 GitLab 的話，選「所有動態都通知」。 |
 | 要通知的事 | |
 | 專案 | |
 | 已讀時把 GitLab 的待辦標成完成 | Token 的權限要改勾 api。 |
+
+- 設定畫面要寫出 GitLab 那邊要設定什麼，不去改使用者的 GitLab〔使用者定 12/28〕。寫在「通知範圍」底下〔Claude 定：沒改過設定的帳號是 Participate，「留言」「新的 issue」都勾了，沒參與的還是不會通知，從畫面看不出原因〕。
 
 通知的寫法是〔Claude 定・使用者看過 12/27〕，句型照 Mattermost 插件。主程式會在標題前面加「GitLab：」：
 

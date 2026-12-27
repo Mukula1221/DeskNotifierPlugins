@@ -29,6 +29,7 @@ public class GitLabPluginTests
         Assert.Equal(["照 GitLab 每個專案的通知設定", "只通知我參與的", "所有動態都通知"], fields[3].Choices.Select(c => c.Label));
         Assert.Equal(["Pipeline 成功", "MR 有新的 commit"], fields[4].Choices.Where(c => !fields[4].Default.Contains($"\"{c.Value}\"")).Select(c => c.Label));
         Assert.All(new[] { 0, 1, 2, 3, 5 }, i => Assert.True(fields[i].IsRequired));
+        Assert.Equal("照 GitLab 的設定時，你沒參與的 issue 和 MR，要在專案的鈴鐺選 Watch，或在 Custom 勾起來才會通知。選 Disabled 就全部不通知。不想改 GitLab 的話，選「所有動態都通知」。", fields[3].Help);
     }
 
     [Fact]

@@ -36,7 +36,7 @@ public sealed class GitLabPlugin : PollingNotifierPlugin
         },
         new("scope", "通知範圍", FieldKind.Choice)
         {
-            IsRequired = true, Default = "server", Help = "照 GitLab 的設定時，設成 Disabled 的專案不會通知。",
+            IsRequired = true, Default = "server", Help = "照 GitLab 的設定時，你沒參與的 issue 和 MR，要在專案的鈴鐺選 Watch，或在 Custom 勾起來才會通知。選 Disabled 就全部不通知。不想改 GitLab 的話，選「所有動態都通知」。",
             Choices = [new("server", "照 GitLab 每個專案的通知設定"), new("mine", "只通知我參與的"), new("all", "所有動態都通知")],
         },
         GitLabTopics.All.Field,
