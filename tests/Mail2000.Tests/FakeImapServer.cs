@@ -179,9 +179,15 @@ internal sealed class FakeImapServer : IDisposable
 
     public void Dispose() => _listener.Stop();
 
+    // 開發工具會去連剛打開的 port，看是不是網站。只接一個連線的話會被它佔住，測試自己的連線等到逾時
     private async Task ServeAsync()
     {
-        using var tcp = await _listener.AcceptTcpClientAsync();
+        while (true) _ = ServeAsync(await _listener.AcceptTcpClientAsync());
+    }
+
+    private async Task ServeAsync(TcpClient connection)
+    {
+        using var tcp = connection;
         await using var tls = new SslStream(tcp.GetStream());
         await tls.AuthenticateAsServerAsync(TestCertificate.Create());
         using var reader = new StreamReader(tls, Encoding.ASCII);
@@ -192,6 +198,9 @@ internal sealed class FakeImapServer : IDisposable
         while (await reader.ReadLineAsync() is { } line)
         {
             var (tag, command) = (line.Split(' ')[0], line[(line.IndexOf(' ') + 1)..]);
+            // MailKit 的指令編號是一個字母加數字，例如 A00000001。網頁請求的開頭是 GET
+            if (tag is not [>= 'A' and <= 'Z', >= '0' and <= '9', ..]) return;
+
             Commands.Enqueue(command);
             if (GoSilentOn is not null && command.StartsWith(GoSilentOn, StringComparison.Ordinal))
             {

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Text;
 using DeskNotifier.Plugins.Mail2000.Imap;
 using DeskNotifier.PluginSdk;
@@ -31,6 +34,24 @@ public sealed class ImapMailServerTests : IDisposable
         var client = Create();
         await client.SignInAsync("127.0.0.1", "amy", "right", Ct);
         return client;
+    }
+
+    // 開發工具會去連剛打開的 port，用 http 和 https 各送一次網頁請求，看是不是網站。假主機被佔住的話，這裡的測試會隨機逾時
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FakeServer_StillServesMail_WhenSomethingElseConnectsFirst(bool encrypted)
+    {
+        using var other = new TcpClient();
+        await other.ConnectAsync(IPAddress.Loopback, _server.Port, Ct);
+        await using var tls = new SslStream(other.GetStream(), false, (_, _, _, _) => true);
+        if (encrypted) await tls.AuthenticateAsClientAsync("localhost");
+        Stream stream = encrypted ? tls : other.GetStream();
+        await stream.WriteAsync("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"u8.ToArray(), Ct);
+
+        await SignedInAsync();
+
+        Assert.DoesNotContain(_server.Commands, command => command.Contains("HTTP"));
     }
 
     [Fact]
