@@ -88,14 +88,15 @@ Dependabot 只檢查 GitHub Actions 的新版。NuGet 套件查不了，因為 D
 ```
 
 - 要先裝 PowerShell 7 和 GitHub CLI，用 `gh auth login` 登入。
-- 第一次執行會問金鑰檔放在哪裡，之後記住不用再打。金鑰檔不能放在任何 git repo 裡。每次都會問金鑰的密碼。
+- 第一次執行會問金鑰檔放在哪裡，之後記住不用再打。金鑰檔不能放在任何 git repo 裡。
+- 每次先問要不要改成正式版，打 `y` 才會改，不要的話只留草稿，同事看不到。接著問金鑰的密碼，之後不用再回答問題。
 - `desk-notifier-plugins` 要放在 `desk-notifier` 旁邊、在 `main` 上、沒有沒 commit 的改動，而且和 GitHub 上的 `main` 一樣。Release 的標籤打在這個 commit 上。
 - 第一次發布、GitHub 上還沒有任何 Release 時，加 `--first`：`./release.ps1 plugins --first`。
 - 版本沒變的插件，沿用目前已發布的插件檔。版本變大的插件，`CHANGELOG.md` 一定要有那一版的段落。
 - 簽章前會解開每個插件檔，找這台電腦的 Windows 帳號名稱、電腦名稱和家目錄路徑。找到就停下來，訊息會寫是哪個檔案。
 - 要從插件索引拿掉一個插件時，加 `--drop <識別碼>`，例如 `./release.ps1 plugins --drop mail2000`。
 - Release 的標籤是發布那天的日期，例如 `2026.12.11`，同一天第二次起加 `.2`、`.3`。
-- 做好的檔案放在 `artifacts\releases\{標籤}`，先上傳成 Release 草稿，同事還看不到。接著問「要把 {標籤} 改成正式版嗎？」，打 `y` 才改成正式。最後重新下載一次，確認 GitHub 上的插件索引和插件檔都對，印出「{標籤} 發布好了：…」才算完成。
+- 做好的檔案放在 `artifacts\releases\{標籤}`，先上傳成 Release 草稿，再改成正式。最後重新下載一次，確認 GitHub 上的插件索引和插件檔都對，印出「{標籤} 發布好了：…」才算完成。
 - 任何一步失敗就停下來，印出要跑哪幾行才能重來。
 
 金鑰怎麼產生、公鑰要貼到哪裡，看 desk-notifier 的 `docs/writing-plugins.md`「發布到插件索引」。
