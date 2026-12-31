@@ -54,8 +54,7 @@ internal sealed record RestReply(HttpStatusCode Status, string? ContentType, str
 }
 
 /// <summary>送要求給一台主機，把連線的錯誤翻成使用者看得懂的原因。一次執行用一個，用完要 Dispose。</summary>
-/// <param name="unreachable">連不到時給使用者看的原因。</param>
-internal sealed class RestClient(HttpMessageHandler handler, string unreachable, TimeProvider time) : IDisposable
+internal sealed class RestClient(HttpMessageHandler handler, TimeProvider time) : IDisposable
 {
     // Date 標頭只到秒，回應在路上也要時間，差一點點的不算
     private static readonly TimeSpan SameTime = TimeSpan.FromSeconds(5);
@@ -115,8 +114,7 @@ internal sealed class RestClient(HttpMessageHandler handler, string unreachable,
     /// </summary>
     /// <param name="probe">接在每一層後面的路徑。</param>
     /// <param name="isMatch">這個回應是不是要找的服務。</param>
-    /// <param name="notFound">都不是的時候給使用者看的原因。</param>
-    public async Task<Uri> FindServerAsync(Uri address, string probe, Func<RestReply, bool> isMatch, string notFound, CancellationToken ct)
+    public async Task<Uri> FindServerAsync(Uri address, string probe, Func<RestReply, bool> isMatch, CancellationToken ct)
     {
         var root = address.GetLeftPart(UriPartial.Authority);
         var segments = address.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
@@ -129,18 +127,19 @@ internal sealed class RestClient(HttpMessageHandler handler, string unreachable,
 
             // 只看最上層：路徑不對時，很多服務會轉到登入畫面
             reply.ThrowIfHostProblem();
-            throw new PluginUnreachableException(notFound);
+            throw new PluginUnreachableException(Reasons.CannotConnect);
         }
     }
 
     public void Dispose() => _http.Dispose();
 
     // 不認得的例外回傳 null，照原樣往外丟，才不會把程式的 bug 當成連線問題
-    private string? Describe(Exception error) => error switch
+    private static string? Describe(Exception error) => error switch
     {
         TlsException or HttpRequestException { InnerException: TlsException } => "主機的憑證有問題",
-        TaskCanceledException { InnerException: TimeoutException } => "主機太久沒有回應",
-        SocketException or IOException or TimeoutException or HttpRequestException => unreachable,
+        SocketException or IOException or TimeoutException or HttpRequestException
+            or TaskCanceledException { InnerException: TimeoutException }
+            => Reasons.CannotConnect,
         _ => null,
     };
 }

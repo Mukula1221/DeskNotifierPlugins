@@ -75,7 +75,7 @@ public sealed class ImapMailServerTests : IDisposable
 
         Assert.NotNull(error);
         var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: true));
-        Assert.Equal("連不到信箱主機，請確認網址，或有沒有連上公司網路", translated.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", translated.Message);
     }
 
     [Fact]
@@ -352,7 +352,7 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.IsType<IOException>(error);
         Assert.IsType<TimeoutException>(error.InnerException);
         var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: false));
-        Assert.Equal("連不到信箱主機，請確認網址，或有沒有連上公司網路", translated.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", translated.Message);
     }
 
     [Fact]

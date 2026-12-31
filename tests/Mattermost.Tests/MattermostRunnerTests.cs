@@ -419,7 +419,7 @@ public partial class MattermostRunnerTests
     public async Task Live_SenderLookupFails_ThrowsInsteadOfFallback()
     {
         await using var run = new Harness();
-        run.Api.Errors["GetUser u2"] = new PluginUnreachableException("連不到主機，請確認有沒有連上公司網路或 VPN");
+        run.Api.Errors["GetUser u2"] = new PluginUnreachableException("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。");
         await run.StartCaughtUpAsync();
 
         run.Events.Push(Live(PostOf("p1", "d1", T + 1000), "D"));
@@ -964,7 +964,7 @@ public partial class MattermostRunnerTests
         run.Events.Fail(new WebSocketException("主機關閉了連線"));
 
         var ex = await Assert.ThrowsAsync<PluginUnreachableException>(() => run.Running);
-        Assert.Equal("連不到主機，請確認有沒有連上公司網路或 VPN", ex.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", ex.Message);
         Assert.IsType<WebSocketException>(ex.InnerException);
         Assert.NotNull(run.Tokens.Get(run.Api.Server, "ming"));
         Assert.DoesNotContain("SignOut", run.Api.Calls);

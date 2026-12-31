@@ -36,7 +36,7 @@ public class JiraApiTests
     {
         var host = new FakeJira(_time, Flavor.New) { Intercept = _ => FakeHost.Reply(HttpStatusCode.OK, """{"status":"OK"}""") };
 
-        Assert.Equal("這個網址不是 Jira", (await Assert.ThrowsAsync<PluginUnreachableException>(() => ConnectAsync(host))).Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", (await Assert.ThrowsAsync<PluginUnreachableException>(() => ConnectAsync(host))).Message);
     }
 
     // 有的公司不讓沒登入的人看版本，還是要連得上

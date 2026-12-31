@@ -63,7 +63,7 @@ internal static class MattermostApiFactory
         throw new PluginUnreachableException(
             isRedirected ? "這個網址會轉到別的地方，請改貼瀏覽器最後停在的網址"
             : serverError is { } code ? MattermostErrors.ServerDown(code)
-            : "這個網址不是 Mattermost");
+            : Reasons.CannotConnect);
     }
 
     // 路徑不對時，Mattermost 也會回 200，但內容是網頁
@@ -111,7 +111,7 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         // 登入成功卻沒有 Token 標頭，不是 Mattermost 會有的回應
         if (!reply.Headers.TryGetValues("Token", out var tokens))
         {
-            throw new PluginUnreachableException("這個網址不是 Mattermost");
+            throw new PluginUnreachableException(Reasons.CannotConnect);
         }
 
         Token = tokens.Single();
@@ -395,7 +395,7 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
                 throw new PluginUnreachableException(MattermostErrors.ServerDown(code));
             // 登入太頻繁會回 429，筆記沒查到內容格式，照連不到處理
             case 429:
-                throw new PluginUnreachableException("連不到主機，請確認有沒有連上公司網路或 VPN");
+                throw new PluginUnreachableException(Reasons.CannotConnect);
             default:
                 throw new PluginUnreachableException($"主機拒絕了要求（HTTP {code}）");
         }

@@ -18,7 +18,7 @@ internal static class MailErrors
         SslHandshakeException or TlsException
             => new PluginUnreachableException("信箱主機的憑證有問題：憑證無法驗證", error),
         ImapProtocolException when duringConnect
-            => new PluginUnreachableException("這個網址的主機沒有提供收信服務", error),
+            => Unreachable(error),
         TaskCanceledException { InnerException: TimeoutException } => Unreachable(error),
         OperationCanceledException => null,
         SocketException or IOException or ImapProtocolException or ServiceNotConnectedException or TimeoutException
@@ -27,5 +27,5 @@ internal static class MailErrors
     };
 
     private static PluginUnreachableException Unreachable(Exception error) =>
-        new("連不到信箱主機，請確認網址，或有沒有連上公司網路", error);
+        new(Reasons.CannotConnect, error);
 }

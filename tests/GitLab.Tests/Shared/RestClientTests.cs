@@ -7,7 +7,7 @@ namespace DeskNotifier.Plugins.GitLab.Tests.Shared;
 
 public class RestClientTests
 {
-    private const string Unreachable = "連不到主機，請確認有沒有連上公司網路或 VPN";
+    private const string Unreachable = "請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。";
     private static readonly Uri Address = new("https://example.com/api/things");
     private static readonly DateTimeOffset Now = new(2026, 12, 27, 2, 0, 0, TimeSpan.Zero);
 
@@ -19,7 +19,7 @@ public class RestClientTests
     private static RestClient Client(Func<Received, HttpResponseMessage> respond, out Host host)
     {
         host = new Host(respond);
-        return new RestClient(host, Unreachable, new FakeTimeProvider(Now));
+        return new RestClient(host, new FakeTimeProvider(Now));
     }
 
     private static Task<RestReply> GetAsync(RestClient client, Uri? address = null) =>
@@ -70,7 +70,7 @@ public class RestClientTests
 
         var error = await Assert.ThrowsAsync<PluginUnreachableException>(() => GetAsync(client));
 
-        Assert.Equal("主機太久沒有回應", error.Message);
+        Assert.Equal(Unreachable, error.Message);
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public class RestClientTests
     }
 
     private static Task<Uri> FindAsync(RestClient client, string address) => client.FindServerAsync(
-        new Uri(address), "api/ping", r => r.IsOk && r.Body == "pong", "這個網址不是測試主機", CancellationToken.None);
+        new Uri(address), "api/ping", r => r.IsOk && r.Body == "pong", CancellationToken.None);
 
     [Fact]
     public async Task FindServer_TriesFromTheLongestPathDown()
@@ -191,7 +191,7 @@ public class RestClientTests
     }
 
     [Theory]
-    [InlineData(404, "這個網址不是測試主機")]
+    [InlineData(404, Unreachable)]
     [InlineData(302, "這個網址會轉到別的地方，請改貼瀏覽器最後停在的網址")]
     [InlineData(503, "主機暫時無法使用（HTTP 503）")]
     public async Task FindServer_NotFound_SaysWhy(int statusOfTheRoot, string expected)

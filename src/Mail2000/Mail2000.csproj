@@ -10,6 +10,6 @@
     <InternalsVisibleTo Include="Mail2000.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../Shared/OwnVersion.cs" Link="Shared/OwnVersion.cs" />
+    <Compile Include="../Shared/OwnVersion.cs;../Shared/Reasons.cs" LinkBase="Shared" />
   </ItemGroup>
 </Project>

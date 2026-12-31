@@ -36,11 +36,11 @@ internal static class JiraConnection
     /// <exception cref="PluginSignInException">登入方式選錯了，密碼沒有送出去。</exception>
     public static async Task<IJiraApi> ConnectAsync(Uri address, JiraSignIn signIn, HttpMessageHandler handler, TimeProvider time, CancellationToken ct)
     {
-        var rest = new RestClient(handler, "連不到主機，請確認有沒有連上公司網路或 VPN", time);
+        var rest = new RestClient(handler, time);
         try
         {
             ServerInfo? info = null;
-            var server = await rest.FindServerAsync(address, "rest/api/2/serverInfo", IsJira, "這個網址不是 Jira", ct);
+            var server = await rest.FindServerAsync(address, "rest/api/2/serverInfo", IsJira, ct);
             if (info is not null && FindProblem(info, signIn.Kind) is { } problem) throw new PluginSignInException(problem);
             return info is { IsCloud: true } ? new CloudJiraApi(rest, server, info.Version, signIn) : new ServerJiraApi(rest, server, info?.Version ?? "", signIn);
 

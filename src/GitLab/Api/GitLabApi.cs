@@ -21,10 +21,10 @@ internal sealed partial class GitLabApi : IGitLabApi
     /// <param name="handler">Dispose 時一起關掉。</param>
     public static async Task<IGitLabApi> ConnectAsync(Uri address, string token, HttpMessageHandler handler, TimeProvider time, CancellationToken ct)
     {
-        var rest = new RestClient(handler, "連不到主機，請確認有沒有連上公司網路或 VPN", time);
+        var rest = new RestClient(handler, time);
         try
         {
-            return new GitLabApi(rest, await rest.FindServerAsync(address, "api/v4/version", IsGitLab, "這個網址不是 GitLab", ct), token);
+            return new GitLabApi(rest, await rest.FindServerAsync(address, "api/v4/version", IsGitLab, ct), token);
         }
         catch
         {
