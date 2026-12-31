@@ -20,4 +20,24 @@ public class NotificationFactoryTests
         Assert.Null(item.Content);
         Assert.Single(logs);
     }
+
+    /// <summary>「可安裝插件」小視窗的範例要和真的通知一樣。</summary>
+    [Fact]
+    public async Task PreviewSamples_LookLikeRealNotifications()
+    {
+        var bench = new Bench();
+        bench.Host.Login = "carol";
+        var login = bench.Host.AddPullRequest(128, "登入逾時後回到原本的頁面");
+        var export = bench.Host.AddPullRequest(131, "匯出報表");
+        await bench.PollAsync();
+
+        bench.Host.Happen(login, "ReviewRequestedEvent", "alice", "review_requested", target: "carol");
+        var review = Assert.Single((await bench.PollAsync()).Items);
+        bench.Host.Comment(export, "bob", "@carol 檔名加上日期可以嗎？", "mention");
+        var mention = Assert.Single((await bench.PollAsync()).Items);
+        bench.Host.NotifyOther("CheckSuite", "CI workflow run failed for main branch", "ci_activity");
+        var actions = Assert.Single((await bench.PollAsync()).Items);
+
+        Assert.Equal([PreviewSamples.LineOf(review), PreviewSamples.LineOf(mention), PreviewSamples.LineOf(actions)], PreviewSamples.Of("GitHub"));
+    }
 }

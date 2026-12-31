@@ -98,4 +98,20 @@ public class MailNotificationsTests
         Assert.NotEqual(a.Id, new TrackedMail("INBOX.a", 1, 2).Id);
         Assert.NotEqual(new TrackedMail("x", 1, 12).Id, new TrackedMail("x", 11, 2).Id);
     }
+
+    /// <summary>「可安裝插件」小視窗的範例要和真的通知一樣。</summary>
+    [Fact]
+    public void PreviewSamples_LookLikeRealNotifications()
+    {
+        static NotificationItem Mail(string name, string address, string subject) =>
+            MailNotifications.Create("i", new MailSummary(5, null, name, address, subject, null, Received, false, false), Open);
+        var (meeting, quote) = (Content("會議室也換到五樓"), Content("", "報價單.pdf", "規格.pdf", "合約.pdf"));
+
+        Assert.Equal(
+            [
+                PreviewSamples.LineOf(MailNotifications.WithContent(Mail("王小明", "wang@example.com", "週五會議改到下午三點"), meeting, meeting.Text)),
+                PreviewSamples.LineOf(MailNotifications.WithContent(Mail("陳小華", "chen@example.com", "報價單"), quote, quote.Text)),
+            ],
+            PreviewSamples.Of("Mail2000"));
+    }
 }

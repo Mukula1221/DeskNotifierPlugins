@@ -1,0 +1,12 @@
+{
+  "samples": [
+    { "title": "alice 請你 review web#128", "body": "登入逾時後回到原本的頁面" },
+    { "title": "bob 在 web#131 提到你", "body": "匯出報表 @carol 檔名加上日期可以嗎？" },
+    { "title": "web 的 Actions 失敗", "body": "CI（分支 main）" }
+  ],
+  "setup": [
+    "classic token，權限勾 notifications",
+    "要看私人 repo 的內容，再勾 repo",
+    "在 GitHub 的 Settings → Notifications 選「On GitHub」"
+  ]
+}

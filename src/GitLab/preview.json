@@ -1,0 +1,11 @@
+{
+  "samples": [
+    { "title": "王小明 請你 review web!42", "body": "登入逾時後回到原本的頁面" },
+    { "title": "陳小華 在 web#17 留言", "body": "手機版選單 我這邊也重現了" },
+    { "title": "web 的 pipeline 失敗", "body": "分支 main" }
+  ],
+  "setup": [
+    "GitLab 的網址",
+    "Personal access token，權限勾 read_api"
+  ]
+}

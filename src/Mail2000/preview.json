@@ -1,0 +1,10 @@
+{
+  "samples": [
+    { "title": "王小明 <wang@example.com>", "body": "週五會議改到下午三點 會議室也換到五樓" },
+    { "title": "陳小華 <chen@example.com>", "body": "報價單 報價單.pdf +2" }
+  ],
+  "setup": [
+    "平常打開 Mail2000 網頁的網址",
+    "帳號和密碼"
+  ]
+}

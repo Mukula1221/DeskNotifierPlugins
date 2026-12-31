@@ -15,7 +15,8 @@ internal static class ProjectVersion
     }
 
     // 編譯時用 PathMap 改掉了原始碼路徑，CallerFilePath 拿不到真的資料夾，所以從執行檔的位置往上找
-    private static string RepositoryRoot()
+    /// <summary>這個 repo 的根目錄。</summary>
+    internal static string RepositoryRoot()
     {
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {

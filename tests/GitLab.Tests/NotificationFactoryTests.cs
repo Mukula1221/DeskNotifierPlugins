@@ -21,4 +21,23 @@ public class NotificationFactoryTests
         Assert.Null(item.Content);
         Assert.Single(logs);
     }
+
+    /// <summary>「可安裝插件」小視窗的範例要和真的通知一樣。</summary>
+    [Fact]
+    public void PreviewSamples_LookLikeRealNotifications()
+    {
+        var at = new DateTimeOffset(2026, 12, 28, 1, 0, 0, TimeSpan.Zero);
+        var web = new Project(7, "shop/web", "Shop / 官網", ["shop"]);
+        var (ming, hua) = (new Person(2, "ming", "王小明"), new Person(3, "hua", "陳小華"));
+        Happening[] happenings =
+        [
+            new("todo-1", Verb.AskReview, at) { Author = ming, ProjectId = 7, Item = new ItemRef(7, ItemKind.MergeRequest, 42), Subject = "登入逾時後回到原本的頁面" },
+            new("note-2", Verb.Comment, at) { Author = hua, ProjectId = 7, Item = new ItemRef(7, ItemKind.Issue, 17), Subject = "手機版選單", Text = "我這邊也重現了" },
+            new("pipeline-3-failed", Verb.PipelineFailed, at) { ProjectId = 7, PipelineId = 3, Subject = "分支 main", Branch = "main" },
+        ];
+
+        var lines = happenings.Select(what => PreviewSamples.LineOf(NotificationFactory.Create(new Uri("https://gitlab.example.com/"), web, what, _ => { })));
+
+        Assert.Equal(lines, PreviewSamples.Of("GitLab"));
+    }
 }

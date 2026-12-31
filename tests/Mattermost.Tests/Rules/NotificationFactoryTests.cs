@@ -182,4 +182,20 @@ public class NotificationFactoryTests
 
         Assert.Null(item.Content);
     }
+
+    /// <summary>「可安裝插件」小視窗的範例要和真的通知一樣。</summary>
+    [Fact]
+    public void PreviewSamples_LookLikeRealNotifications()
+    {
+        static (string, string) Line(string sender, MessageCategory category, string message) =>
+            PreviewSamples.LineOf(NotificationFactory.Create(PostOf(message), Room with { DisplayName = "產品討論" }, category, sender, Link, isCatchUp: false));
+
+        Assert.Equal(
+            [
+                Line("王小明", MessageCategory.Direct, "測試環境好了，可以看了"),
+                Line("陳小華", MessageCategory.Mention, "@carol 下午三點開會"),
+                Line("李大同", MessageCategory.ThreadReply, "改好了"),
+            ],
+            PreviewSamples.Of("Mattermost"));
+    }
 }
