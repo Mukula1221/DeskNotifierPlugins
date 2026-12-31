@@ -46,6 +46,7 @@ dotnet test DeskNotifier.Plugins.slnx
 1. 改 `.csproj` 的 `<Version>`，只寫三段，例如 `0.4.0`。
 2. 在同一個資料夾的 `CHANGELOG.md` 加一段 `## 0.4.0`，下一行寫這一版改了什麼。發布指令會把這一行放進插件索引，使用者在 Desk Notifier 的「插件」畫面看到的就是這一行。
 3. 用到新版主程式才有的功能時，才調高插件程式裡的 `MinimumHostVersion`。
+4. 改了通知的寫法、登入方式或 token 的權限時，一起改同一個資料夾的 `preview.json`。使用者安裝之前，在「查看可安裝插件」的小視窗看到的就是這些。格式看 desk-notifier 的 [writing-plugins.md](https://github.com/Mukula1221/DeskNotifier/blob/main/docs/writing-plugins.md#安裝之前的介紹)。
 
 忘了寫 `<Version>` 的話，.NET 會給 `1.0.0`，測試 `Info_VersionIsTheOneInTheProjectFile` 會擋下來。
 
@@ -93,6 +94,7 @@ Dependabot 只檢查 GitHub Actions 的新版。NuGet 套件查不了，因為 D
 - `desk-notifier-plugins` 要放在 `desk-notifier` 旁邊、在 `main` 上、沒有沒 commit 的改動，而且和 GitHub 上的 `main` 一樣。Release 的標籤打在這個 commit 上。
 - 第一次發布、GitHub 上還沒有任何 Release 時，加 `--first`：`./release.ps1 plugins --first`。
 - 版本沒變的插件，沿用目前已發布的插件檔。版本變大的插件，`CHANGELOG.md` 一定要有那一版的段落。
+- 每個插件都要有 `preview.json`。只改了介紹時，不用改版本，再發布一次就好。
 - 簽章前會解開每個插件檔，找這台電腦的 Windows 帳號名稱、電腦名稱和家目錄路徑。找到就停下來，訊息會寫是哪個檔案。
 - 要從插件索引拿掉一個插件時，加 `--drop <識別碼>`，例如 `./release.ps1 plugins --drop mail2000`。
 - Release 的標籤是發布那天的日期，例如 `2026.12.11`，同一天第二次起加 `.2`、`.3`。
