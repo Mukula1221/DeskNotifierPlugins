@@ -11,4 +11,7 @@ internal sealed record Happening(string Id, GitHubTopic Topic, string Title, Dat
 
     /// <summary>留言或說明，Markdown。</summary>
     public string Text { get; init; } = "";
+
+    /// <summary>Text 是哪一則的 GraphQL 編號，查裡面的圖片用。沒有的話圖片維持連結。</summary>
+    public string TextId { get; init; } = "";
 }

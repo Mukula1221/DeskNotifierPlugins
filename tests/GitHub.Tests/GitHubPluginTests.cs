@@ -39,7 +39,7 @@ public class GitHubPluginTests
     {
         var info = new GitHubPlugin().Info;
 
-        Assert.Equal(("github", "GitHub", new Version(0, 16, 0)), (info.Id, info.Name, info.MinimumHostVersion));
+        Assert.Equal(("github", "GitHub", new Version(1, 9, 0)), (info.Id, info.Name, info.MinimumHostVersion));
         Assert.Equal(ProjectVersion.Of("GitHub"), info.Version);
         PluginContractChecks.CheckDescription(new GitHubPlugin());
     }

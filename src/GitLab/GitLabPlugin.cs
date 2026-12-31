@@ -22,7 +22,7 @@ public sealed class GitLabPlugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "gitlab", "GitLab", "有人請你 review、提到你、在你參與的 issue 或 MR 留言，或 pipeline 失敗時跳通知。",
-        OwnVersion.Of(typeof(GitLabPlugin)), new Version(0, 16, 0), "M12 21L3 14l3-10 3 6h6l3-6 3 10z", "#E24329");
+        OwnVersion.Of(typeof(GitLabPlugin)), new Version(1, 9, 0), "M12 21L3 14l3-10 3 6h6l3-6 3 10z", "#E24329");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =
@@ -52,6 +52,15 @@ public sealed class GitLabPlugin : PollingNotifierPlugin
         using var session = await ConnectAsync(values, _createHandler(), _time, _ => { }, ct);
         var projects = await session.Api.GetProjectsAsync(null, Limits.ListedProjects, ct);
         return ProjectFilter.Tree(projects.Select(p => (p.Path, p.Names)));
+    }
+
+    /// <inheritdoc />
+    public override async Task<bool> LoadFileAsync(string reference, FieldValues values, Stream destination, CancellationToken ct)
+    {
+        if (Upload.Parse(reference) is not { } upload) return false;
+
+        using var api = await GitLabApi.ConnectAsync(values.Url("server"), values.Secret("token") ?? "", _createHandler(), _time, ct);
+        return await api.SaveUploadAsync(upload, destination, ct);
     }
 
     /// <summary>找到 GitLab、確認 token 能用。</summary>

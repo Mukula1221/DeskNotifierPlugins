@@ -42,7 +42,7 @@ internal sealed class GitHubPoller(GitHubSession session, GitHubSettings setting
             var since = (thread.UpdatedAt < start ? thread.UpdatedAt : start) - Limits.Slack;
             var (happenings, ids) = classifier.Understand(thread, subjects.GetValueOrDefault(thread.Id), release, since, Later(lastSeen.GetValueOrDefault(thread.Id), thread.LastReadAt ?? default));
             understood.AddRange(ids);
-            items.AddRange(happenings.Select(h => (NotificationFactory.Create(_api.Server, h, log), Track(h, thread))));
+            items.AddRange(happenings.Select(h => (NotificationFactory.Create(_api.Server, h, Attachments.In(_api.Server, h.TextId), log), Track(h, thread))));
         }
 
         items = [.. items.OrderBy(i => i.Item.Time)];

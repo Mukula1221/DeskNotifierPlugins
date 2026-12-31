@@ -49,6 +49,9 @@ internal interface IGitLabApi : IDisposable
     /// <summary>同一個分支的上一個 pipeline 是 <c>success</c> 還是 <c>failed</c>。沒有上一個是 null。</summary>
     Task<string?> GetPreviousStatusAsync(Pipeline pipeline, CancellationToken ct);
 
+    /// <summary>下載留言裡上傳的檔案，17.4 以上才有。更舊的版本、被刪掉或沒有權限時是 false。</summary>
+    Task<bool> SaveUploadAsync(Upload upload, Stream destination, CancellationToken ct);
+
     /// <summary>待辦標成完成。已經完成或不存在時回傳 false。</summary>
     Task<bool> MarkDoneAsync(long todoId, CancellationToken ct);
 }

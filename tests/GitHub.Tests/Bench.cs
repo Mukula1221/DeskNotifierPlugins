@@ -61,4 +61,11 @@ internal sealed class Bench
         _session?.Dispose();
         _session = null;
     }
+
+    /// <summary>用新的連線下載通知裡的檔案，和主程式打開通知時一樣。不見了是 null。</summary>
+    public async Task<byte[]?> LoadAsync(string reference)
+    {
+        using var file = new MemoryStream();
+        return await new GitHubPlugin(() => Host, Time).LoadFileAsync(reference, Values, file, CancellationToken.None) ? file.ToArray() : null;
+    }
 }

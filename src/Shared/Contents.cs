@@ -24,14 +24,15 @@ internal static class Contents
     }
 
     /// <summary>閱讀畫面看的整篇內容。空白的是 null，閱讀畫面會改顯示通知的內文。</summary>
-    public static MessageContent? Markdown(string text)
+    /// <param name="media">內文裡抓得到的圖片和影片。</param>
+    public static MessageContent? Markdown(string text, IReadOnlyList<ContentMedia>? media = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        if (text.Length <= MaxLength) return new MessageContent(text, ContentFormat.Markdown);
+        if (text.Length <= MaxLength) return new MessageContent(text, ContentFormat.Markdown) { Media = media ?? [] };
 
         // emoji 是兩個 char，不能只留一半
         var length = char.IsHighSurrogate(text[MaxLength - 1]) ? MaxLength - 1 : MaxLength;
-        return new MessageContent(text[..length], ContentFormat.Markdown) { IsTruncated = true };
+        return new MessageContent(text[..length], ContentFormat.Markdown) { IsTruncated = true, Media = media ?? [] };
     }
 
     /// <summary>系統通知和清單上的內文：第一行是單的標題，第二行是內容的開頭。</summary>

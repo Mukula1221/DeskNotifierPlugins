@@ -24,6 +24,99 @@ public class GitHubPollerTests
         Assert.Equal("加上結帳頁\n設定之後留的", Assert.Single((await _bench.PollAsync()).Items).Body);
     }
 
+    private const string First = "5b923f5c-5425-41b5-9f17-17e3dee53241";
+    private const string Second = "67e78e48-efb3-4696-9fc4-ed72f3ca2917";
+
+    private static string Signed(string id) => $"https://private-user-images.githubusercontent.com/269/765-{id}.png?jwt=abc&x=1";
+
+    private static string HtmlOf(params string[] ids) => string.Concat(ids.Select(id => $"<p><img width=\"9\" src=\"{Signed(id).Replace("&", "&amp;")}\" alt=\"image\"></p>"));
+
+    // 留言裡的網址要登入網頁才看得到，所以另外問簽章過的網址。簽章只有 5 分鐘，每次都重新問
+    [Fact]
+    public async Task Images_AreLoadedFromTheSignedAddress()
+    {
+        var pr = Host.AddPullRequest(12);
+        await _bench.PollAsync();
+        var comment = Host.Comment(pr, "octocat", $"畫面如下：\n\n<img width=\"1365\" height=\"716\" alt=\"image\" src=\"https://github.com/user-attachments/assets/{First}\" />\n\n![舊的](https://github.com/shop/web/assets/269/{Second})\n\n![徽章](https://img.example/badge.png)");
+        (Host.Html[comment.Id], Host.Files[Signed(First)], Host.Files[Signed(Second)]) = (HtmlOf(First, Second), [1], [2]);
+
+        var item = Assert.Single((await _bench.PollAsync()).Items);
+
+        Assert.Equal("加上結帳頁\n畫面如下： [圖片] [圖片] [圖片]", item.Body);
+        Assert.Equal($"畫面如下：\n\n![image](https://github.com/user-attachments/assets/{First})\n\n![舊的](https://github.com/shop/web/assets/269/{Second})\n\n![徽章](https://img.example/badge.png)", item.Content!.Text);
+        Assert.Equal(2, item.Content.Media.Count);
+        Assert.Equal([1], await _bench.LoadAsync(item.Content.Media[0].Reference));
+        Assert.Equal([2], await _bench.LoadAsync(item.Content.Media[1].Reference));
+        Assert.Equal(["POST api.github.com", "GET private-user-images.githubusercontent.com", "POST api.github.com", "GET private-user-images.githubusercontent.com"], Host.Requests.Select(r => $"{r.Method} {r.Address.Host}"));
+        Assert.All(Host.Requests.Where(r => r.Method == "GET"), r => Assert.Null(r.Header("Authorization")));
+    }
+
+    // 說明和 review 旁邊的留言，編號和那件事的編號不一樣
+    [Fact]
+    public async Task Images_InTheDescriptionAndReviews_AreLoaded()
+    {
+        var image = $"![image](https://github.com/user-attachments/assets/{First})";
+        var pr = Host.AddPullRequest(12);
+        await _bench.PollAsync();
+        Host.Files[Signed(First)] = [1];
+        Host.Html[Host.Open(50, isPullRequest: false, body: image).Id] = HtmlOf(First);
+        Host.Html[$"{Host.Happen(pr, "PullRequestReview", "hubot", "author", state: "COMMENTED", target: image).Id}-1"] = HtmlOf(First);
+        Host.Html[Host.Happen(pr, "PullRequestReview", "hubot", "author", state: "COMMENTED", body: image).Id] = HtmlOf(First);
+
+        var items = (await _bench.PollAsync()).Items;
+
+        Assert.Equal(3, items.Count);
+        foreach (var item in items) Assert.Equal([1], await _bench.LoadAsync(Assert.Single(item.Content!.Media).Reference));
+    }
+
+    [Fact]
+    public async Task Images_ThatCannotBeFound_AreNull()
+    {
+        var pr = Host.AddPullRequest(12);
+        await _bench.PollAsync();
+        var (hidden, moved) = (Host.Comment(pr, "octocat", $"![a](https://github.com/user-attachments/assets/{First})"), Host.Comment(pr, "octocat", $"![a](https://github.com/user-attachments/assets/{First})"));
+
+        // 主機不是 GitHub 放圖片的地方，不能連過去
+        Host.Html[moved.Id] = $"<img src=\"https://evil.example/{First}.png?jwt=x\"><img src=\"https://private-user-images.githubusercontent.com.evil.example/{First}.png\">";
+
+        foreach (var item in (await _bench.PollAsync()).Items) Assert.Null(await _bench.LoadAsync(Assert.Single(item.Content!.Media).Reference));
+        foreach (var other in new[] { "public|https://evil.example/a.png", $"signed|{First}", "" }) Assert.Null(await _bench.LoadAsync(other));
+        Assert.All(Host.Requests, r => Assert.Equal("api.github.com", r.Address.Host));
+        Assert.NotNull(hidden);
+    }
+
+    // 自己架的 GitHub，圖片放在哪裡還沒查證
+    [Fact]
+    public async Task Images_OnEnterpriseServer_StayLinks()
+    {
+        _bench.Settings["server"] = "https://github.example.com";
+        var pr = Host.AddPullRequest(12);
+        await _bench.PollAsync();
+        Host.Comment(pr, "octocat", $"<img alt=\"image\" src=\"https://github.example.com/user-attachments/assets/{First}\" />");
+
+        var content = Assert.Single((await _bench.PollAsync()).Items).Content!;
+
+        Assert.Equal($"![image](https://github.example.com/user-attachments/assets/{First})", content.Text);
+        Assert.Empty(content.Media);
+    }
+
+    // 上傳影片之後，留言裡是單獨一行的網址。夾在句子裡的是一般的連結
+    [Fact]
+    public async Task Videos_AreAnAddressOnItsOwnLine()
+    {
+        var pr = Host.AddPullRequest(12);
+        await _bench.PollAsync();
+        var comment = Host.Comment(pr, "octocat", $"操作過程：\n\nhttps://github.com/user-attachments/assets/{First}\n\n另外看 https://github.com/user-attachments/assets/{Second}");
+        (Host.Html[comment.Id], Host.Files[Signed(First)]) = ($"<video src=\"{Signed(First).Replace("&", "&amp;")}\" controls></video>", [9]);
+
+        var item = Assert.Single((await _bench.PollAsync()).Items);
+
+        Assert.StartsWith("加上結帳頁\n操作過程： [影片] 另外看", item.Body, StringComparison.Ordinal);
+        var video = Assert.Single(item.Content!.Media);
+        Assert.Equal((ContentMediaKind.Video, $"https://github.com/user-attachments/assets/{First}"), (video.Kind, video.Address));
+        Assert.Equal([9], await _bench.LoadAsync(video.Reference));
+    }
+
     /// <summary>設計「通知的寫法」：每一種事的標題、內文和要開的網址，以及拿掉勾之後就不通知。</summary>
     [Theory]
     [InlineData("review", "octocat 請你 review web#12", "加上結帳頁\n這個 PR 加了結帳頁", "/shop/web/pull/12")]

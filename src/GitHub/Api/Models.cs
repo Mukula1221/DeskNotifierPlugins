@@ -41,9 +41,17 @@ internal enum EventKind
 /// <param name="Address">那則留言的網址，沒有是空字串。</param>
 /// <param name="Target">請誰 review、指派給誰。</param>
 /// <param name="IsTeam">Target 是團隊的名稱，不是帳號。</param>
-internal sealed record TimelineEvent(string Id, EventKind Kind, string Actor, DateTimeOffset At, string Body, string Address, string Target, bool IsTeam);
+internal sealed record TimelineEvent(string Id, EventKind Kind, string Actor, DateTimeOffset At, string Body, string Address, string Target, bool IsTeam)
+{
+    /// <summary>Body 是哪一則留言的，查留言裡的圖片用。review 沒有自己的內容時，是旁邊第一則留言。</summary>
+    public string BodyId { get; init; } = "";
+}
 
 /// <param name="Events">最近的 20 件，舊的在前。commit 的時間是寫好的時間，GitHub 不給推上來的時間。</param>
-internal sealed record Subject(string Title, string Body, string Author, DateTimeOffset CreatedAt, IReadOnlyList<TimelineEvent> Events);
+internal sealed record Subject(string Title, string Body, string Author, DateTimeOffset CreatedAt, IReadOnlyList<TimelineEvent> Events)
+{
+    /// <summary>issue 或 PR 自己的 GraphQL 編號，查說明裡的圖片用。</summary>
+    public string Id { get; init; } = "";
+}
 
 internal sealed record Release(string Tag, string Name, string Body);

@@ -59,7 +59,7 @@ internal sealed class GitLabPoller(GitLabSession session, GitLabSettings setting
             if (what.Item is not null && mine.Any(a => a.Item == what.Item && a.At > what.At)) continue;
             if (what.Verb == Verb.PipelineFailed && !memory.IsFirstFailure(what)) continue;
             if (await FindWantedAsync(what, ct) is not { } wanted) continue;
-            items.Add((NotificationFactory.Create(_api.Server, wanted.Project, what, log), new Tracked(what.Id, what.Item?.Key ?? "", what.At, what.TodoId > 0 ? $"{what.TodoId}" : "")));
+            items.Add((NotificationFactory.Create(_api.Server, wanted.Project, what, Uploads.In(_api.Server, wanted.Project), log), new Tracked(what.Id, what.Item?.Key ?? "", what.At, what.TodoId > 0 ? $"{what.TodoId}" : "")));
         }
 
         if (items.Count > CommonLimits.MaxItemsPerRound)

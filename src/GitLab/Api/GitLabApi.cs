@@ -129,6 +129,9 @@ internal sealed partial class GitLabApi : IGitLabApi
         return doc is not null && (doc.RootElement.Text("version").Length > 0 || doc.RootElement.Text("message").Contains("401", StringComparison.Ordinal));
     }
 
+    public Task<bool> SaveUploadAsync(Upload upload, Stream destination, CancellationToken ct) =>
+        _rest.DownloadAsync(Address($"projects/{upload.ProjectId}/uploads/{Uri.EscapeDataString(upload.Secret)}/{Uri.EscapeDataString(upload.Name)}"), SignIn, destination, ct);
+
     private void SignIn(HttpRequestMessage request) => request.Headers.Add("PRIVATE-TOKEN", _token);
 
     private Uri Address(string path) => new(Server, "api/v4/" + path);

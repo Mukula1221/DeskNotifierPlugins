@@ -110,8 +110,8 @@ internal sealed partial class Classifier(Me me, IReadOnlySet<GitHubTopic> topics
         };
         if (what is not { } found) return null;
 
-        var text = e.Kind is EventKind.AskReview or EventKind.Assign ? subject.Body : e.Body;
-        return new Happening(IdOf(thread, e.Id), found.Topic, found.Title, e.At, PathOf(thread, e.Address)) { Subject = subject.Title, Text = text };
+        var (textId, text) = e.Kind is EventKind.AskReview or EventKind.Assign ? (subject.Id, subject.Body) : (e.BodyId, e.Body);
+        return new Happening(IdOf(thread, e.Id), found.Topic, found.Title, e.At, PathOf(thread, e.Address)) { Subject = subject.Title, Text = text, TextId = textId };
     }
 
     private static Happening FromCommits(GitHubThread thread, Subject subject, IReadOnlyList<TimelineEvent> commits) =>
@@ -124,7 +124,7 @@ internal sealed partial class Classifier(Me me, IReadOnlySet<GitHubTopic> topics
     {
         var (topic, title) = TextTools.Mentions(subject.Body, me.Login) ? (GitHubTopic.Mentioned, $"{Who(subject.Author)} 在 {Where(thread)} 提到你")
             : (thread.Type == "PullRequest" ? GitHubTopic.NewPullRequest : GitHubTopic.NewIssue, $"{Who(subject.Author)} 開了 {Where(thread)}");
-        return new Happening(IdOf(thread, OpenedId), topic, title, subject.CreatedAt, ItemPath(thread)) { Subject = subject.Title, Text = subject.Body };
+        return new Happening(IdOf(thread, OpenedId), topic, title, subject.CreatedAt, ItemPath(thread)) { Subject = subject.Title, Text = subject.Body, TextId = subject.Id };
     }
 
     // 第一次看到這個 PR 時，不知道哪些 commit 是剛推的。時間軸上沒有別的事，多半就是推了 commit

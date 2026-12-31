@@ -15,7 +15,7 @@ public class NotificationFactoryTests
             Author = new Person(2, "hua", "李小華"), ProjectId = 7, Item = new ItemRef(7, ItemKind.MergeRequest, 12), Subject = "加上結帳頁", Text = null!,
         };
 
-        var item = NotificationFactory.Create(new Uri("https://gitlab.example.com/"), new Project(7, "shop/web", "Shop / Web", ["shop"]), what, logs.Add);
+        var item = NotificationFactory.Create(new Uri("https://gitlab.example.com/"), new Project(7, "shop/web", "Shop / Web", ["shop"]), what, (address, _) => new(address), logs.Add);
 
         Assert.Equal(("李小華 在 web!12 留言", "加上結帳頁"), (item.Title, item.Body));
         Assert.Null(item.Content);
@@ -36,7 +36,7 @@ public class NotificationFactoryTests
             new("pipeline-3-failed", Verb.PipelineFailed, at) { ProjectId = 7, PipelineId = 3, Subject = "分支 main", Branch = "main" },
         ];
 
-        var lines = happenings.Select(what => PreviewSamples.LineOf(NotificationFactory.Create(new Uri("https://gitlab.example.com/"), web, what, _ => { })));
+        var lines = happenings.Select(what => PreviewSamples.LineOf(NotificationFactory.Create(new Uri("https://gitlab.example.com/"), web, what, (address, _) => new(address), _ => { })));
 
         Assert.Equal(lines, PreviewSamples.Of("GitLab"));
     }

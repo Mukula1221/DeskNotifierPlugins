@@ -20,6 +20,7 @@ internal sealed class FakeSubject
     public required DateTimeOffset CreatedAt { get; init; }
     public string Body { get; init; } = "";
     public List<FakeEvent> Events { get; } = [];
+    public string Id => $"S_{Number}";
 
     /// <summary>私人 repo，token 沒有勾 repo 時查不到內容。</summary>
     public bool IsHidden { get; set; }
@@ -61,6 +62,12 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
     public List<string> MyRepos { get; } = [];
 
     public Dictionary<long, object> Releases { get; } = [];
+
+    /// <summary>轉成網頁的留言，key 是留言、issue 或 PR 的 GraphQL 編號。裡面的圖片網址是簽章過的。</summary>
+    public Dictionary<string, string> Html { get; } = [];
+
+    /// <summary>放圖片的主機，key 是整個網址。不用登入。</summary>
+    public Dictionary<string, byte[]> Files { get; } = [];
 
     public DateTimeOffset Now => time.GetUtcNow() + ClockAhead;
 
@@ -109,6 +116,13 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
 
     protected override HttpResponseMessage Respond(Received request)
     {
+        if (request.Address.Host.EndsWith(".githubusercontent.com", StringComparison.Ordinal))
+        {
+            return Files.TryGetValue(request.Address.AbsoluteUri, out var file)
+                ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(file) { Headers = { ContentType = new("image/png") } } }
+                : Reply(HttpStatusCode.NotFound);
+        }
+
         var prefix = request.Address.Host.StartsWith("api.", StringComparison.Ordinal) ? "/" : "/api/v3/";
         if (request.Header("Authorization") != $"Bearer {Token}") return Json(HttpStatusCode.Unauthorized, new { message = "Bad credentials" });
         if (request.Path is "/graphql" or "/api/graphql") return GraphQl(request);
@@ -151,6 +165,8 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
     {
         using var doc = JsonDocument.Parse(request.Body);
         var variables = doc.RootElement.GetProperty("variables");
+        if (variables.TryGetProperty("id", out var node)) return Ok(new { data = new { node = Html.TryGetValue(node.GetString()!, out var html) ? new { bodyHTML = html } : null } });
+
         var (data, errors) = (new Dictionary<string, object?>(), new List<object>());
         for (var i = 0; variables.TryGetProperty($"o{i}", out var owner); i++)
         {
@@ -167,7 +183,7 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
             {
                 issueOrPullRequest = new
                 {
-                    __typename = subject.IsPullRequest ? "PullRequest" : "Issue", title = subject.Title, body = subject.Body, createdAt = Time(subject.CreatedAt), author = Who(subject.Author),
+                    __typename = subject.IsPullRequest ? "PullRequest" : "Issue", id = subject.Id, title = subject.Title, body = subject.Body, createdAt = Time(subject.CreatedAt), author = Who(subject.Author),
                     timelineItems = new { nodes = subject.Events.TakeLast(20).Select(e => EventJson(subject, e)) },
                 },
             };
@@ -182,7 +198,7 @@ internal sealed partial class FakeGitHub(FakeTimeProvider time) : FakeHost
         return e.Type switch
         {
             "IssueComment" => new { __typename = e.Type, id = e.Id, url, createdAt = Time(e.At), body = e.Body, author = Who(e.Actor) },
-            "PullRequestReview" => new { __typename = e.Type, id = e.Id, url, submittedAt = Time(e.At), state = e.State, body = e.Body, author = Who(e.Actor), comments = new { nodes = e.Target.Length > 0 ? new[] { new { body = e.Target } } : [] } },
+            "PullRequestReview" => new { __typename = e.Type, id = e.Id, url, submittedAt = Time(e.At), state = e.State, body = e.Body, author = Who(e.Actor), comments = new { nodes = e.Target.Length > 0 ? new[] { new { id = $"{e.Id}-1", body = e.Target } } : [] } },
             "ReviewRequestedEvent" => new { __typename = e.Type, id = e.Id, createdAt = Time(e.At), actor = Who(e.Actor), requestedReviewer = e.IsTeam ? (object)new { __typename = "Team", name = e.Target } : new { __typename = "User", login = e.Target } },
             "AssignedEvent" => new { __typename = e.Type, id = e.Id, createdAt = Time(e.At), actor = Who(e.Actor), assignee = new { __typename = "User", login = e.Target } },
             "PullRequestCommit" => new { __typename = e.Type, id = e.Id, commit = new { messageHeadline = e.Body, committedDate = Time(e.At), author = new { name = "Octo Cat", user = Who(e.Actor) } } },

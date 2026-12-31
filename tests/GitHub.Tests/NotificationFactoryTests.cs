@@ -14,7 +14,7 @@ public class NotificationFactoryTests
             Subject = "加上結帳頁", Text = null!,
         };
 
-        var item = NotificationFactory.Create(new Uri("https://github.com/"), what, logs.Add);
+        var item = NotificationFactory.Create(new Uri("https://github.com/"), what, (address, _) => new(address), logs.Add);
 
         Assert.Equal(("octocat 在 web#12 留言", "加上結帳頁"), (item.Title, item.Body));
         Assert.Null(item.Content);

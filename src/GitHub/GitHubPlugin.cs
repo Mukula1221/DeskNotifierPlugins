@@ -22,7 +22,7 @@ public sealed class GitHubPlugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "github", "GitHub", "有人請你 review、提到你、在你參與的 issue 或 PR 留言，或 Actions 失敗時跳通知。",
-        OwnVersion.Of(typeof(GitHubPlugin)), new Version(0, 16, 0),
+        OwnVersion.Of(typeof(GitHubPlugin)), new Version(1, 9, 0),
         "M6 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM6 7v10M6 17a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM18 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM18 7v2a4 4 0 0 1-4 4H6", "#8250DF");
 
     /// <inheritdoc />
@@ -53,6 +53,13 @@ public sealed class GitHubPlugin : PollingNotifierPlugin
 
         using var session = await ConnectAsync(values, _createHandler(), _time, _ => { }, ct);
         return ProjectFilter.Tree((await session.Api.GetReposAsync(ct)).Select(r => (r, "")));
+    }
+
+    /// <inheritdoc />
+    public override async Task<bool> LoadFileAsync(string reference, FieldValues values, Stream destination, CancellationToken ct)
+    {
+        using var api = new GitHubApi(values.Url("server"), values.Secret("token") ?? "", _createHandler(), _time);
+        return await Attachments.SaveAsync(api, reference, destination, ct);
     }
 
     /// <summary>確認 token 能用。</summary>

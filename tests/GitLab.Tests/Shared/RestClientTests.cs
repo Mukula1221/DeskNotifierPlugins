@@ -177,6 +177,72 @@ public class RestClientTests
         Assert.Equal(Now, client.ServerNow);
     }
 
+    private static HttpResponseMessage File(byte[] bytes, string type = "image/png") =>
+        new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) { Headers = { ContentType = new(type) } } };
+
+    private static async Task<byte[]?> DownloadAsync(RestClient client)
+    {
+        using var file = new MemoryStream();
+        return await client.DownloadAsync(Address, r => r.Headers.Add("PRIVATE-TOKEN", "t"), file, CancellationToken.None) ? file.ToArray() : null;
+    }
+
+    [Fact]
+    public async Task Download_ReturnsTheFile_WithTheSignIn()
+    {
+        using var client = Client(_ => File([1, 2, 3]), out var host);
+
+        Assert.Equal([1, 2, 3], await DownloadAsync(client));
+        Assert.Equal("t", Assert.Single(host.Requests).Header("PRIVATE-TOKEN"));
+    }
+
+    // GitLab 把檔案放在另外的儲存空間時會轉過去，那邊不能收到 token
+    [Fact]
+    public async Task Download_FollowsOneRedirect_WithoutTheSignIn()
+    {
+        using var client = Client(r => r.Address.Host == "example.com" ? FakeHost.Reply(HttpStatusCode.Found, headers: ("Location", "https://files.example.net/a?signature=x")) : File([4]), out var host);
+
+        Assert.Equal([4], await DownloadAsync(client));
+        Assert.Equal(["example.com", "files.example.net"], host.Requests.Select(r => r.Address.Host));
+        Assert.Null(host.Requests[1].Header("PRIVATE-TOKEN"));
+    }
+
+    [Theory, InlineData("https://files.example.net/a"), InlineData("http://files.example.net/a"), InlineData("file:///c:/a")]
+    public async Task Download_DoesNotFollowFurther_OrToUnsafePlaces(string location)
+    {
+        using var client = Client(_ => FakeHost.Reply(HttpStatusCode.Found, headers: ("Location", location)), out var host);
+
+        Assert.Null(await DownloadAsync(client));
+        Assert.Equal(location.StartsWith("https", StringComparison.Ordinal) ? 2 : 1, host.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Download_OtherAnswers_AreNull()
+    {
+        using var missing = Client(_ => FakeHost.Reply(HttpStatusCode.NotFound), out _);
+        Assert.Null(await DownloadAsync(missing));
+
+        // 沒有權限時，很多服務回登入畫面，狀態碼是 200
+        using var page = Client(_ => FakeHost.Reply(HttpStatusCode.OK, "<html>", "text/html"), out _);
+        Assert.Null(await DownloadAsync(page));
+
+        // 使用者上傳的網頁檔也是網頁，但是會標明是附件
+        using var file = Client(_ =>
+        {
+            var reply = FakeHost.Reply(HttpStatusCode.OK, "<html>", "text/html");
+            reply.Content.Headers.ContentDisposition = new("attachment");
+            return reply;
+        }, out _);
+        Assert.Equal("<html>"u8.ToArray(), await DownloadAsync(file));
+    }
+
+    [Fact]
+    public async Task Download_WhenTheHostIsGone_SaysSo()
+    {
+        using var client = Client(_ => throw new HttpRequestException("secret.example.com"), out _);
+
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", (await Assert.ThrowsAsync<PluginUnreachableException>(() => DownloadAsync(client))).Message);
+    }
+
     private static Task<Uri> FindAsync(RestClient client, string address) => client.FindServerAsync(
         new Uri(address), "api/ping", r => r.IsOk && r.Body == "pong", CancellationToken.None);
 

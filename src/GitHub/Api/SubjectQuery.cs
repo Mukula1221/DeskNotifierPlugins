@@ -13,20 +13,20 @@ internal static class SubjectQuery
         fragment Subject on IssueOrPullRequest {
           __typename
           ... on Issue {
-            title body createdAt author { login }
+            id title body createdAt author { login }
             timelineItems(last: {{Limits.EventsPerThread}}, itemTypes: [ISSUE_COMMENT, ASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
               nodes { __typename ...Commented ...Assigned ...Closed ...Reopened }
             }
           }
           ... on PullRequest {
-            title body createdAt author { login }
+            id title body createdAt author { login }
             timelineItems(last: {{Limits.EventsPerThread}}, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, ASSIGNED_EVENT, MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, PULL_REQUEST_COMMIT]) {
               nodes { __typename ...Commented ...Reviewed ...Asked ...Assigned ...Merged ...Closed ...Reopened ...Pushed }
             }
           }
         }
         fragment Commented on IssueComment { id url createdAt body author { login } }
-        fragment Reviewed on PullRequestReview { id url submittedAt state body author { login } comments(first: 1) { nodes { body } } }
+        fragment Reviewed on PullRequestReview { id url submittedAt state body author { login } comments(first: 1) { nodes { id body } } }
         fragment Asked on ReviewRequestedEvent { id createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Team { name } } }
         fragment Assigned on AssignedEvent { id createdAt actor { login } assignee { __typename ... on User { login } } }
         fragment Merged on MergedEvent { id createdAt actor { login } }
@@ -57,7 +57,7 @@ internal static class SubjectQuery
             if (reply.Child("data").Child($"t{i}").Child("issueOrPullRequest") is not { ValueKind: JsonValueKind.Object } json) continue;
             yield return new(threads[i].Id, new Subject(
                 json.Text("title"), json.Text("body"), json.Child("author").Text("login"), json.Time("createdAt") ?? default,
-                [.. json.Child("timelineItems").List("nodes").Select(ReadEvent).OfType<TimelineEvent>().OrderBy(e => e.At)]));
+                [.. json.Child("timelineItems").List("nodes").Select(ReadEvent).OfType<TimelineEvent>().OrderBy(e => e.At)]) { Id = json.Text("id") });
         }
     }
 
@@ -68,7 +68,7 @@ internal static class SubjectQuery
         switch (json.Text("__typename"))
         {
             case "IssueComment":
-                return new TimelineEvent(id, EventKind.Comment, author, at, body, address, "", false);
+                return new TimelineEvent(id, EventKind.Comment, author, at, body, address, "", false) { BodyId = id };
             case "PullRequestReview":
                 var kind = json.Text("state") switch
                 {
@@ -78,8 +78,8 @@ internal static class SubjectQuery
                 };
 
                 // 只在程式碼旁邊留言的 review，本身沒有內容，拿第一則留言
-                var text = body.Length > 0 ? body : json.Child("comments").List("nodes").Select(c => c.Text("body")).FirstOrDefault("");
-                return new TimelineEvent(id, kind, author, at, text, address, "", false);
+                var (textId, text) = body.Length > 0 ? (id, body) : json.Child("comments").List("nodes").Select(c => (c.Text("id"), c.Text("body"))).FirstOrDefault(("", ""));
+                return new TimelineEvent(id, kind, author, at, text, address, "", false) { BodyId = textId };
             case "ReviewRequestedEvent":
                 var reviewer = json.Child("requestedReviewer");
                 var isTeam = reviewer.Text("__typename") == "Team";

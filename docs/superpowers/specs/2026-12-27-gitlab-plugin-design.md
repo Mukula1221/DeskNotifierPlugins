@@ -177,7 +177,7 @@ GitLab 的 Custom 還有幾項插件做不到，因為待辦和動態都沒有�
 
 - 手動關掉某一張單的通知（Notifications off），但專案設成 Watch 時，插件還是會通知那張單。API 分不出「沒參與」和「手動關掉」〔查過：兩種都是 `subscribed: false`〕。
 - 排程觸發的 pipeline 失敗，那個專案 24 小時內沒推過東西的話不會通知〔Claude 定・使用者看過 12/27：不想每分鐘把所有專案的 pipeline 都查一遍〕。
-- 說明和留言裡的圖片變成一個連結，不顯示圖〔查過：主程式的閱讀畫面不載入圖片，`desk-notifier/docs/writing-plugins.md`「完整內文」〕。
+- 說明和留言裡的圖片，GitLab 17.4 以上才看得到，更舊的版本是可以點的連結〔查過：下載的 API 從 17.4 開始有〕。貼別的網站網址的圖片都是連結，原因在主程式的 `2026-12-31-comment-images-design.md`。
 
 ## 怎麼驗收
 

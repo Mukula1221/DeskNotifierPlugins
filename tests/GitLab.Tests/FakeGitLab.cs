@@ -75,6 +75,9 @@ internal sealed partial class FakeGitLab(FakeTimeProvider time) : FakeHost
     public List<FakeEvent> Events { get; } = [];
     public List<FakePipeline> Pipelines { get; } = [];
 
+    /// <summary>上傳的檔案，key 是「專案編號/secret/檔名」。17.4 才有這個 API。</summary>
+    public Dictionary<string, byte[]> Uploads { get; } = [];
+
     public DateTimeOffset Now => time.GetUtcNow() + ClockAhead;
 
     public FakeProject AddProject(long id, string path, string level = "global", string names = "", bool isPersonal = false)
@@ -173,6 +176,13 @@ internal sealed partial class FakeGitLab(FakeTimeProvider time) : FakeHost
     {
         if (rest == "") return Ok(ProjectJson(project));
         if (rest == "/notification_settings") return Ok(LevelJson(project.Level, project.LevelEvents));
+        if (rest.StartsWith("/uploads/", StringComparison.Ordinal))
+        {
+            return !IsOld && Uploads.TryGetValue($"{project.Id}/{Uri.UnescapeDataString(rest["/uploads/".Length..])}", out var file)
+                ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(file) { Headers = { ContentType = new("image/png") } } }
+                : NotFound();
+        }
+
         if (rest == "/events")
         {
             var after = DateTime.Parse(request.Query("after")!, CultureInfo.InvariantCulture).AddDays(1);

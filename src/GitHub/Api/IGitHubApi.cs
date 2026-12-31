@@ -19,6 +19,15 @@ internal interface IGitHubApi : IDisposable
     /// <returns>key 是 <see cref="GitHubThread.Id"/>。</returns>
     Task<IReadOnlyDictionary<string, Subject>> GetSubjectsAsync(IReadOnlyList<GitHubThread> threads, CancellationToken ct);
 
+    /// <summary>
+    /// 一則留言或說明轉成網頁的樣子。裡面上傳的圖片換成簽章過的網址，不用登入就抓得到，5 分鐘後失效。沒有權限或被刪掉時是空字串。
+    /// </summary>
+    /// <param name="id">留言、review、issue 或 PR 的 GraphQL 編號。</param>
+    Task<string> GetHtmlAsync(string id, CancellationToken ct);
+
+    /// <summary>下載一個檔案，不帶登入資料。被刪掉或過期時是 false。</summary>
+    Task<bool> SaveFileAsync(Uri address, Stream destination, CancellationToken ct);
+
     /// <summary>沒有權限或被刪掉時是 null。</summary>
     Task<Release?> GetReleaseAsync(string owner, string repo, long id, CancellationToken ct);
 

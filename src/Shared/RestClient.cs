@@ -109,6 +109,20 @@ internal sealed class RestClient(HttpMessageHandler handler, TimeProvider time) 
         }
     }
 
+    /// <summary>下載通知裡的檔案，規則看 <see cref="Downloads"/>。</summary>
+    /// <exception cref="PluginUnreachableException">連不到、太久沒回應或憑證有問題。</exception>
+    public async Task<bool> DownloadAsync(Uri address, Action<HttpRequestMessage>? prepare, Stream destination, CancellationToken ct)
+    {
+        try
+        {
+            return await Downloads.SaveAsync(_http, address, prepare, destination, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && Describe(e) is { } reason)
+        {
+            throw new PluginUnreachableException(reason, e);
+        }
+    }
+
     /// <summary>
     /// 使用者常貼瀏覽器的網址，後面帶專案或單號，所以從最長的路徑往回試，找到服務的那一層。不帶登入資料。
     /// </summary>

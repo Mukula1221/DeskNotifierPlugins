@@ -37,7 +37,7 @@ public class GitLabPluginTests
     {
         var info = new GitLabPlugin().Info;
 
-        Assert.Equal(("gitlab", "GitLab", new Version(0, 16, 0)), (info.Id, info.Name, info.MinimumHostVersion));
+        Assert.Equal(("gitlab", "GitLab", new Version(1, 9, 0)), (info.Id, info.Name, info.MinimumHostVersion));
         Assert.Equal(ProjectVersion.Of("GitLab"), info.Version);
         PluginContractChecks.CheckDescription(new GitLabPlugin());
     }

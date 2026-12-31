@@ -1,6 +1,5 @@
 using System.Globalization;
 using DeskNotifier.Plugins.GitLab.Api;
-using DeskNotifier.Plugins.Mattermost.Rules;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.GitLab.Rules;
@@ -9,15 +8,16 @@ namespace DeskNotifier.Plugins.GitLab.Rules;
 internal static class NotificationFactory
 {
     /// <param name="project">不屬於專案的事是 null。</param>
-    public static NotificationItem Create(Uri server, Project? project, Happening what, Action<string> log)
+    /// <param name="sourceOf">留言裡的圖片和影片從哪裡抓。</param>
+    public static NotificationItem Create(Uri server, Project? project, Happening what, MediaLinks.SourceOf sourceOf, Action<string> log)
     {
-        var preview = Contents.Convert(() => TextTools.Preview(PlainText.FromMarkdown(what.Text)), () => "", log);
+        var (preview, content) = MarkdownContents.Of(what.Text, sourceOf, log);
 
         // IsCatchUp 由 PollingNotifierPlugin 決定，這裡填什麼都會被蓋掉
         return new NotificationItem(
             what.Id, TitleOf(project, what), Contents.Body(what.Subject, preview), what.At, AddressOf(server, project, what), GitLabTopics.KindOf(what.Topic), IsCatchUp: false)
         {
-            Content = Contents.Markdown(what.Text),
+            Content = content,
         };
     }
 

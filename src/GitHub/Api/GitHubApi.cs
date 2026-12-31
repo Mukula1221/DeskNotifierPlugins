@@ -79,6 +79,16 @@ internal sealed partial class GitHubApi : IGitHubApi
         return found;
     }
 
+    public async Task<string> GetHtmlAsync(string id, CancellationToken ct)
+    {
+        const string query = "query($id: ID!) { node(id: $id) { ... on Comment { bodyHTML } } }";
+        var reply = await _rest.SendAsync(HttpMethod.Post, _graphQl, SignIn, ct, JsonSerializer.Serialize(new { query, variables = new { id } }));
+        using var doc = reply.IsOk ? reply.TryParse() : null;
+        return doc?.RootElement.Child("data").Child("node").Text("bodyHTML") ?? "";
+    }
+
+    public Task<bool> SaveFileAsync(Uri address, Stream destination, CancellationToken ct) => _rest.DownloadAsync(address, prepare: null, destination, ct);
+
     public async Task<Release?> GetReleaseAsync(string owner, string repo, long id, CancellationToken ct)
     {
         var reply = await GetAsync($"repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}/releases/{id}", ct);

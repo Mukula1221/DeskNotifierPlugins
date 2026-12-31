@@ -629,6 +629,62 @@ public class GitLabPollerTests
         Assert.Single((await _bench.PollAsync()).Items);
     }
 
+    private const string Secret = "0123456789abcdef0123456789abcdef";
+
+    [Fact]
+    public async Task Images_AreLoadedFromTheProject()
+    {
+        var mr = Host.AddMergeRequest(Host.AddProject(7, "shop/web"), 12);
+        Host.Uploads[$"7/{Secret}/登入 畫面.png"] = [1, 2, 3];
+        Host.Uploads[$"9/{Secret}/b.png"] = [4];
+        await _bench.PollAsync();
+        Host.Comment(mr, Hua, $"畫面如下：\n\n![image](/uploads/{Secret}/登入%20畫面.png){{width=900 height=600}}\n\n![別的專案](https://gitlab.example.com/-/project/9/uploads/{Secret}/b.png)\n\n![別的網站](https://other.example/c.png)");
+
+        var item = Assert.Single((await _bench.PollAsync()).Items);
+
+        Assert.Equal("加上結帳頁\n畫面如下： [圖片] [圖片] [圖片]", item.Body);
+        Assert.Equal(
+            $"畫面如下：\n\n![image](https://gitlab.example.com/shop/web/uploads/{Secret}/登入%20畫面.png)\n\n![別的專案](https://gitlab.example.com/-/project/9/uploads/{Secret}/b.png)\n\n![別的網站](https://other.example/c.png)",
+            item.Content!.Text);
+        Assert.Equal(["登入 畫面.png", "b.png"], item.Content.Media.Select(m => m.Name));
+        Assert.Equal([1, 2, 3], await _bench.LoadAsync(item.Content.Media[0].Reference));
+
+        // 不是這個人看得到的專案
+        Assert.Null(await _bench.LoadAsync(item.Content.Media[1].Reference));
+        Assert.Null(await _bench.LoadAsync("別的插件的代號"));
+        Assert.All(Host.Requests, r => Assert.Equal("gitlab.example.com", r.Address.Host));
+    }
+
+    // 17.4 以前沒有下載的 API，圖片是可以點的連結
+    [Fact]
+    public async Task Images_OfOldVersions_StayLinks()
+    {
+        Host.IsOld = true;
+        var mr = Host.AddMergeRequest(Host.AddProject(7, "shop/web"), 12);
+        Host.Uploads[$"7/{Secret}/a.png"] = [1];
+        await _bench.PollAsync();
+        Host.Comment(mr, Hua, $"![image](/uploads/{Secret}/a.png)");
+
+        var content = Assert.Single((await _bench.PollAsync()).Items).Content!;
+
+        Assert.Equal($"![image](https://gitlab.example.com/shop/web/uploads/{Secret}/a.png)", content.Text);
+        Assert.Null(await _bench.LoadAsync(content.Media[0].Reference));
+    }
+
+    // 影片和圖片同一種寫法，網頁上看副檔名
+    [Fact]
+    public async Task Videos_AreKnownByTheFileName()
+    {
+        var mr = Host.AddMergeRequest(Host.AddProject(7, "shop/web"), 12);
+        await _bench.PollAsync();
+        Host.Comment(mr, Hua, $"![操作](/uploads/{Secret}/操作.mp4)");
+
+        var item = Assert.Single((await _bench.PollAsync()).Items);
+
+        Assert.Equal("加上結帳頁\n[影片]", item.Body);
+        Assert.Equal((ContentMediaKind.Video, "操作.mp4"), (item.Content!.Media[0].Kind, item.Content.Media[0].Name));
+    }
+
     // 有人故意寫這種留言時，只有那一則受影響
     [Fact]
     public async Task StrangeText_DoesNotStopTheRest()
