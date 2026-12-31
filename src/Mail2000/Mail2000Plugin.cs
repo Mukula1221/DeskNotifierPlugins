@@ -105,7 +105,6 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
     private async Task<T> UseServerAsync<T>(PollRequest request, Func<IMailServer, Task<T>> work, Func<bool> canRetry, CancellationToken ct)
     {
         var values = request.Values;
-        var duringConnect = false;
         try
         {
             if (request.Session is IMailServer reused)
@@ -115,7 +114,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
                     return await work(reused);
                 }
                 catch (Exception e) when (canRetry() && !ct.IsCancellationRequested
-                                          && MailErrors.Translate(e, duringConnect: false) is PluginUnreachableException)
+                                          && MailErrors.Translate(e) is PluginUnreachableException)
                 {
                     // 主機切斷閒置的連線時馬上重連，圖示才不會閃一下「連不上」
                     request.Log("沿用的連線斷了，重新連線");
@@ -128,7 +127,6 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
             // 換掉沿用的連線時，舊的會馬上 Dispose
             request.Session = server;
             request.Log("登入信箱");
-            duringConnect = true;
             try
             {
                 await server.SignInAsync(values.Url("server").Host, values.Text("account"), values.Secret("password") ?? "", ct);
@@ -140,10 +138,9 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
                 throw;
             }
 
-            duringConnect = false;
             return await work(server);
         }
-        catch (Exception e) when (Translate(e, duringConnect, ct) is { } translated)
+        catch (Exception e) when (Translate(e, ct) is { } translated)
         {
             throw translated;
         }
@@ -155,25 +152,23 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
         if (fieldKey != "skipFolders") throw new ArgumentException($"欄位 {fieldKey} 沒有選項可以載入。", nameof(fieldKey));
 
         var host = values.Url("server").Host;
-        var duringConnect = true;
         using var server = _connect();
         try
         {
             await server.SignInAsync(host, values.Text("account"), values.Secret("password") ?? "", ct);
-            duringConnect = false;
             var folders = await server.ListFoldersAsync(ct);
             await server.SignOutAsync(ct);
             return FolderSelection.Choices(folders);
         }
-        catch (Exception e) when (Translate(e, duringConnect, ct) is { } translated)
+        catch (Exception e) when (Translate(e, ct) is { } translated)
         {
             throw translated;
         }
     }
 
     // 停止時 MailKit 可能先關掉連線，丟出來的是斷線而不是取消，要改成取消，主程式才不會以為連不上
-    private static Exception? Translate(Exception error, bool duringConnect, CancellationToken ct) =>
+    private static Exception? Translate(Exception error, CancellationToken ct) =>
         ct.IsCancellationRequested && error is not OperationCanceledException
             ? new OperationCanceledException("已停止", error, ct)
-            : MailErrors.Translate(error, duringConnect);
+            : MailErrors.Translate(error);
 }

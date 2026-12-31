@@ -66,7 +66,7 @@ public sealed class ImapMailServerTests : IDisposable
     }
 
     [Fact]
-    public async Task ServerDroppingTheConnectionDuringSignIn_IsNotReportedAsNotAMailServer()
+    public async Task ServerDroppingTheConnectionDuringSignIn_IsUnreachable()
     {
         _server.DropOn = "LOGIN";
         var client = Create();
@@ -74,7 +74,7 @@ public sealed class ImapMailServerTests : IDisposable
         var error = await Record.ExceptionAsync(() => client.SignInAsync("127.0.0.1", "amy", "right", Ct));
 
         Assert.NotNull(error);
-        var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: true));
+        var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error));
         Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", translated.Message);
     }
 
@@ -351,7 +351,7 @@ public sealed class ImapMailServerTests : IDisposable
         // MailKit 5 的非同步讀取逾時，丟的是 IOException，裡面包 TimeoutException
         Assert.IsType<IOException>(error);
         Assert.IsType<TimeoutException>(error.InnerException);
-        var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: false));
+        var translated = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error));
         Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", translated.Message);
     }
 
@@ -367,7 +367,7 @@ public sealed class ImapMailServerTests : IDisposable
         var error = await Record.ExceptionAsync(() => client.FetchNewAsync("INBOX", 1, 10, cts.Token));
 
         Assert.IsAssignableFrom<OperationCanceledException>(error);
-        Assert.Null(MailErrors.Translate(error!, duringConnect: false));
+        Assert.Null(MailErrors.Translate(error!));
     }
 
     [Fact]

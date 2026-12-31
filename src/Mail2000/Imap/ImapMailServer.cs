@@ -61,15 +61,7 @@ internal sealed class ImapMailServer : IMailServer
 
         // MailKit 用 SASL 登入失敗後，會自動改用 LOGIN 再送一次密碼，可能讓帳號被鎖住。清掉 SASL 就只會送一次
         _client.AuthenticationMechanisms.Clear();
-        try
-        {
-            await _client.AuthenticateAsync(account, password, ct);
-        }
-        catch (ImapProtocolException error)
-        {
-            // 連線已經建好，登入時才斷線或回怪東西，改成一般的斷線，MailErrors 才認得
-            throw new IOException("登入時連線中斷", error);
-        }
+        await _client.AuthenticateAsync(account, password, ct);
     }
 
     public async Task<IReadOnlyList<MailFolder>> ListFoldersAsync(CancellationToken ct)
