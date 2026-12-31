@@ -19,7 +19,9 @@ internal sealed record FakeMail(
     bool Deleted = false,
     FakePart? Body = null,
     bool BodyRefused = false,
-    string? HeaderCharset = null);
+    string? HeaderCharset = null,
+    string[]? Categories = null,
+    ulong GmailId = 0);
 
 /// <summary>
 /// 信的一個段落。<see cref="Wire"/> 是編碼後、主機傳出去的樣子，只能有 ASCII。
@@ -180,6 +182,27 @@ internal sealed class FakeImapServer : IDisposable
     // 複製時弄丟已讀記號
     public bool CopyLosesSeen { get; set; }
 
+    // 像 Gmail：可以用網頁版的搜尋語法找信（X-GM-RAW），也給得出信件編號（X-GM-MSGID）
+    public bool IsGmail { get; set; }
+
+    // 用網頁版的搜尋語法時主機回 NO
+    public bool GmailSearchRefused { get; set; }
+
+    // 從垃圾桶移出來時，原本的標籤跟著回來。官方文件沒有寫會不會，兩種都要測
+    public bool GmailRestoresLabels { get; set; } = true;
+
+    // 主機不給移信
+    public bool MoveRefused { get; set; }
+
+    // 進垃圾桶之前在哪些資料夾，照 GmailId 記
+    private readonly ConcurrentDictionary<ulong, List<FakeFolder>> _labels = new();
+
+    // 這幾封剛到，搜尋還查不到。null 代表每一封都查得到
+    public Func<FakeMail, bool>? IsIndexed { get; set; }
+
+    // 不收 LOGIN 指令，要用 AUTHENTICATE。回給對方的原因放在這裡
+    public string? LoginRefusal { get; set; }
+
     public int SignInAttempts => Commands.Count(c => c.StartsWith("LOGIN ") || c.StartsWith("AUTHENTICATE "));
 
     public FakeFolder AddFolder(string name, params string[] attributes)
@@ -191,6 +214,14 @@ internal sealed class FakeImapServer : IDisposable
         }
 
         return folder;
+    }
+
+    public void RemoveFolder(FakeFolder folder)
+    {
+        lock (_folders)
+        {
+            _folders.Remove(folder);
+        }
     }
 
     public void Dispose() => _listener.Stop();
@@ -210,7 +241,7 @@ internal sealed class FakeImapServer : IDisposable
         // Latin1 一個字對一個 byte，才送得出 HeaderCharset 的原始 byte
         await using var writer = new StreamWriter(tls, Encoding.Latin1) { NewLine = "\r\n", AutoFlush = true };
 
-        await writer.WriteLineAsync("* OK [CAPABILITY IMAP4rev1 AUTH=LOGIN LITERAL+ NAMESPACE SPECIAL-USE] ready");
+        await writer.WriteLineAsync($"* OK [CAPABILITY {Capabilities}] ready");
         while (await reader.ReadLineAsync() is { } line)
         {
             var (tag, command) = (line.Split(' ')[0], line[(line.IndexOf(' ') + 1)..]);
@@ -249,8 +280,14 @@ internal sealed class FakeImapServer : IDisposable
 
     private async Task<string[]> ReplyAsync(string tag, string command, StreamReader reader, StreamWriter writer)
     {
-        if (command.StartsWith("AUTHENTICATE "))
+        if (command == "AUTHENTICATE PLAIN")
         {
+            await writer.WriteLineAsync("+ ");
+            var plain = Encoding.UTF8.GetString(Convert.FromBase64String(await reader.ReadLineAsync() ?? ""));
+            return [plain.EndsWith('\0' + Password, StringComparison.Ordinal) ? $"{tag} OK done" : $"{tag} NO refused"];
+        }
+
+        if (command.StartsWith("AUTHENTICATE "))        {
             await writer.WriteLineAsync("+ VXNlcm5hbWU6");
             await reader.ReadLineAsync();
             await writer.WriteLineAsync("+ UGFzc3dvcmQ6");
@@ -261,8 +298,9 @@ internal sealed class FakeImapServer : IDisposable
         var words = Tokenize(command);
         return words[0] switch
         {
+            "LOGIN" when LoginRefusal is not null => [$"{tag} NO {LoginRefusal}"],
             "LOGIN" => [command.Contains(Password) ? $"{tag} OK done" : $"{tag} NO refused"],
-            "CAPABILITY" => ["* CAPABILITY IMAP4rev1 AUTH=LOGIN LITERAL+ NAMESPACE SPECIAL-USE", $"{tag} OK done"],
+            "CAPABILITY" => [$"* CAPABILITY {Capabilities}", $"{tag} OK done"],
             "NAMESPACE" => [$"* NAMESPACE ((\"{NamespacePrefix}\" \"{Separator}\")) NIL {SharedNamespace()}", $"{tag} OK done"],
             "LIST" => [.. List(words), $"{tag} OK done"],
             "STATUS" => Status(tag, words),
@@ -271,6 +309,9 @@ internal sealed class FakeImapServer : IDisposable
             "UID" when words[1] == "FETCH" && _selected is { FetchRefused: true } => [$"{tag} NO fetch refused"],
             "UID" when words[1] == "FETCH" && BodySection(words) is { } section => FetchBody(tag, words, section),
             "UID" when words[1] == "FETCH" =>[.. Fetch(words), $"{tag} OK done"],
+            "FETCH" => [.. FetchByPosition(words), $"{tag} OK done"],
+            "UID" when words[1] == "SEARCH" && words.Contains("X-GM-RAW") && (GmailSearchRefused || !IsGmail) => [$"{tag} NO search refused"],
+            "UID" when words[1] == "MOVE" => MoveMails(tag, words),
             "UID" when words[1] == "SEARCH" => [$"* SEARCH {string.Join(' ', Search(words).Select(m => m.Uid))}".TrimEnd(), $"{tag} OK done"],
             "UID" when words[1] == "STORE" => Store(tag, words),
             // 主機沒有 UIDPLUS 時，MailKit 先問這幾個 UID 排第幾，再照順位複製
@@ -281,6 +322,8 @@ internal sealed class FakeImapServer : IDisposable
             _ => [$"{tag} OK done"],
         };
     }
+
+    private string Capabilities => "IMAP4rev1 AUTH=LOGIN AUTH=PLAIN LITERAL+ NAMESPACE SPECIAL-USE" + (IsGmail ? " X-GM-EXT-1 UNSELECT UIDPLUS MOVE" : "");
 
     private string SharedNamespace() => SharedPrefix is null ? "NIL" : $"((\"{SharedPrefix}\" \"{Separator}\"))";
 
@@ -361,8 +404,21 @@ internal sealed class FakeImapServer : IDisposable
     // 只認得 MailKit 清信件之前會問的：標成刪除的，扣掉這幾個 UID
     private List<FakeMail> Search(List<string> words)
     {
-        var text = string.Join(' ', words.Skip(2));
-        if (System.Text.RegularExpressions.Regex.Match(text, @"HEADER MESSAGE-ID ""?([^""\s)]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } header)
+        if (words.IndexOf("X-GM-RAW") is > 0 and var raw)
+        {
+            // 只認得一個或用 OR 接起來的 category
+            var wanted = words[raw + 1].Split(" OR ").Select(w => w.Replace("category:", "", StringComparison.Ordinal)).ToList();
+            var among = words.IndexOf("UID", 1) is > 0 and var uid ? words[uid + 1] : "1:*";
+            return
+            [
+                .. (_selected?.Mails ?? []).Where(m => IsIn(among, m.Uid) && IsIndexed?.Invoke(m) != false && m.Categories?.Any(wanted.Contains) == true).OrderBy(m => m.Uid),
+            ];
+        }
+
+        if (words.IndexOf("X-GM-MSGID") is > 0 and var id)
+            return [.. (_selected?.Mails ?? []).Where(m => m.GmailId == ulong.Parse(words[id + 1], CultureInfo.InvariantCulture)).OrderBy(m => m.Uid)];
+
+        var text = string.Join(' ', words.Skip(2));        if (System.Text.RegularExpressions.Regex.Match(text, @"HEADER MESSAGE-ID ""?([^""\s)]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } header)
             return [.. (_selected?.Mails ?? []).Where(m => m.MessageId?.Contains(header.Groups[1].Value, StringComparison.Ordinal) == true).OrderBy(m => m.Uid)];
 
         var except = System.Text.RegularExpressions.Regex.Match(text, @"NOT \(?UID ([\d,:]+)");
@@ -375,6 +431,17 @@ internal sealed class FakeImapServer : IDisposable
 
         var adds = words[3].StartsWith('+');
         var flags = string.Join(' ', words.Skip(4));
+        if (words[3].StartsWith("+X-GM-LABELS", StringComparison.Ordinal))
+        {
+            // 標籤就是資料夾，加標籤等於在那個資料夾多一份
+            foreach (var mail in _selected.Mails.Where(m => IsIn(words[2], m.Uid)).ToList())
+            {
+                foreach (var label in Snapshot().Where(f => Tokenize(flags.Trim('(', ')')).Contains(Encode(f.Name)) && f.Mails.All(m => m.GmailId != mail.GmailId))) AddCopy(label, mail);
+            }
+
+            return [$"{tag} OK done"];
+        }
+
         for (var i = 0; i < _selected.Mails.Count; i++)
         {
             var mail = _selected.Mails[i];
@@ -398,6 +465,34 @@ internal sealed class FakeImapServer : IDisposable
         }
 
         return [$"{tag} OK done"];
+    }
+
+    // Gmail 的每個資料夾看到的是同一封信。進垃圾桶或垃圾郵件，其他資料夾就都看不到
+    private string[] MoveMails(string tag, List<string> words)
+    {
+        if (_selected is not { } source || !_isWritable || MoveRefused || Find(words[3]) is not { } target) return [$"{tag} NO not allowed"];
+
+        static bool Hides(FakeFolder folder) => folder.Attributes.Contains(@"\Trash") || folder.Attributes.Contains(@"\Junk");
+        var moved = source.Mails.Where(m => IsIn(words[2], m.Uid)).OrderBy(m => m.Uid).ToList();
+        var (from, to) = (new List<uint>(), new List<uint>());
+        foreach (var mail in moved)
+        {
+            var places = Hides(target) ? Snapshot().Where(f => f.Mails.Any(m => m.GmailId == mail.GmailId)).ToList() : [source];
+            if (Hides(target) && !Hides(source)) _labels[mail.GmailId] = places;
+            from.Add(mail.Uid);
+            to.Add(target.EffectiveUidNext);
+            AddCopy(target, mail);
+            foreach (var place in places.Where(p => p != target))
+            {
+                place.UidNext = place.EffectiveUidNext;
+                place.Mails.RemoveAll(m => m.GmailId == mail.GmailId);
+            }
+
+            if (!Hides(source) || Hides(target) || !_labels.TryRemove(mail.GmailId, out var labels)) continue;
+            foreach (var label in labels.Where(f => f != target && (GmailRestoresLabels || f.Attributes.Contains(@"\All")))) AddCopy(label, mail);
+        }
+
+        return moved.Count == 0 ? [$"{tag} OK done"] : [$"* OK [COPYUID {target.UidValidity} {string.Join(',', from)} {string.Join(',', to)}] moved", $"{tag} OK done"];
     }
 
     private IEnumerable<int> Positions(string uids)
@@ -468,6 +563,13 @@ internal sealed class FakeImapServer : IDisposable
         }
     }
 
+    private IEnumerable<string> FetchByPosition(List<string> words)
+    {
+        var mails = _selected?.Mails.OrderBy(m => m.Uid).ToList() ?? [];
+        var ends = words[1].Split(':').Select(e => e == "*" ? mails.Count : int.Parse(e, CultureInfo.InvariantCulture)).ToList();
+        for (var position = ends[0]; position <= Math.Min(ends[^1], mails.Count); position++) yield return $"* {position} FETCH ({FetchItems(mails[position - 1], words[2])})";
+    }
+
     private static readonly System.Text.RegularExpressions.Regex PeekPattern = new(@"BODY\.PEEK\[([^\]]*)\]<(\d+)\.(\d+)>");
 
     private static System.Text.RegularExpressions.Match? BodySection(List<string> words)
@@ -518,6 +620,11 @@ internal sealed class FakeImapServer : IDisposable
             }
 
             items.Add($"FLAGS ({string.Join(' ', flags)})");
+        }
+
+        if (requested.Contains("X-GM-MSGID"))
+        {
+            items.Add($"X-GM-MSGID {mail.GmailId}");
         }
 
         if (requested.Contains("BODYSTRUCTURE"))
