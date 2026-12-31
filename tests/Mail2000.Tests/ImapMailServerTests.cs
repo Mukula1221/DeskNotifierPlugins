@@ -566,6 +566,59 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(7), $"SignOut 花了 {watch.Elapsed}");
     }
 
+    // 比一次抓的還大，要接起來。剛好整除的時候，最後一段是空的
+    [Theory, InlineData(1_000_000), InlineData(1000), InlineData(0), InlineData(393_216)]
+    public async Task Attachment_IsDecoded_PieceByPiece(int size)
+    {
+        var bytes = new byte[size];
+        new Random(1).NextBytes(bytes);
+        var body = FakePart.Multi("MIXED", FakePart.Text("內文"), new FakePart("APPLICATION", "PDF", Convert.ToBase64String(bytes), "BASE64", Disposition: "ATTACHMENT", FileName: "a.pdf", Md5: "nhB9nTcrtoJr2B01QqQZ1g=="));
+        _server.AddFolder("INBOX").Add(new FakeMail(1, Body: body));
+        var client = await SignedInAsync();
+        var attachment = Assert.Single((await client.GetStructuresAsync("INBOX", [1], Ct))![1].Attachments);
+        Assert.Equal("9e107d9d372bb6826bd81d3542a419d6", attachment.Md5);
+        using var file = new MemoryStream();
+
+        Assert.True(await client.SaveAttachmentAsync(new TrackedMail("INBOX", 1, 1), attachment.Section, attachment.TransferEncoding, file, Ct));
+
+        Assert.Equal(bytes, file.ToArray());
+    }
+
+    // 標準規定文字檔的 MD5 要先把換行換成 CRLF 再算，和存下來的檔案不一定一樣，拿去比對會誤會檔案被換過
+    [Theory, InlineData("TEXT", "CSV", null), InlineData("APPLICATION", "PDF", "9e107d9d372bb6826bd81d3542a419d6")]
+    public async Task Md5_IsOnlyTakenFromFilesThatAreNotText(string type, string subtype, string? expected)
+    {
+        var body = FakePart.Multi("MIXED", FakePart.Text("內文"), new FakePart(type, subtype, "YQ==", "BASE64", Disposition: "ATTACHMENT", FileName: "a.dat", Md5: "nhB9nTcrtoJr2B01QqQZ1g=="));
+        _server.AddFolder("INBOX").Add(new FakeMail(1, Body: body));
+        var client = await SignedInAsync();
+
+        Assert.Equal(expected, Assert.Single((await client.GetStructuresAsync("INBOX", [1], Ct))![1].Attachments).Md5);
+    }
+
+    [Fact]
+    public async Task Attachment_OfAMissingOrRebuiltFolder_WritesNothing()
+    {
+        _server.AddFolder("INBOX").Add(new FakeMail(1));
+        var client = await SignedInAsync();
+        using var file = new MemoryStream();
+
+        Assert.False(await client.SaveAttachmentAsync(new TrackedMail("INBOX", 1, 99), "1", null, file, Ct));
+        Assert.False(await client.SaveAttachmentAsync(new TrackedMail("INBOX", 7, 1), "1", null, file, Ct));
+        Assert.False(await client.SaveAttachmentAsync(new TrackedMail("不存在", 1, 1), "1", null, file, Ct));
+        Assert.Equal(0, file.Length);
+    }
+
+    [Fact]
+    public async Task Find_UsesTheMessageId()
+    {
+        _server.AddFolder("INBOX").Add(new FakeMail(3, MessageId: "<a@example.com>"), new FakeMail(4, MessageId: "<b@example.com>"), new FakeMail(5, MessageId: "<x.a@example.com>"));
+        var client = await SignedInAsync();
+
+        Assert.Equal([new TrackedMail("INBOX", 1, 3)], await client.FindAsync("INBOX", "a@example.com", Ct));
+        Assert.Empty(await client.FindAsync("INBOX", "c@example.com", Ct));
+        Assert.Empty(await client.FindAsync("不存在", "a@example.com", Ct));
+    }
+
     [Fact]
     public async Task Structures_PickHtmlOverPlain_AndListOnlyRealAttachments()
     {
@@ -589,7 +642,7 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.NotNull(structures);
         Assert.Equal([1u, 2u, 3u, 4u, 5u], structures.Keys.Order());
         Assert.Equal(new MailTextPart("1.2", true, "UTF-8", "BASE64", body.Children![0].Children![1].Wire.Length), structures[1].Text);
-        Assert.Equal([new MailAttachment("報表.pdf", 3000)], structures[1].Attachments);
+        Assert.Equal([new MailAttachment("報表.pdf", 3000) { Section = "2", TransferEncoding = "BASE64" }], structures[1].Attachments);
         Assert.Equal(("TEXT", true), (structures[2].Text!.Section, structures[2].Text!.IsHtml));
         Assert.Empty(structures[2].Attachments);
         Assert.Equal(("TEXT", false), (structures[3].Text!.Section, structures[3].Text!.IsHtml));
@@ -597,7 +650,7 @@ public sealed class ImapMailServerTests : IDisposable
 
         // 附加的 .html 檔是附件，不是內文
         Assert.Equal(("1", false), (structures[5].Text!.Section, structures[5].Text!.IsHtml));
-        Assert.Equal([new MailAttachment("說明.html", 300)], structures[5].Attachments);
+        Assert.Equal([new MailAttachment("說明.html", 300) { Section = "2", TransferEncoding = "BASE64" }], structures[5].Attachments);
     }
 
     [Theory]

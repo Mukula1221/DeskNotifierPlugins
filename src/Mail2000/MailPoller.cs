@@ -38,7 +38,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         }
 
         var context = new RuleContext(settings.Account, now, previous.LastPollAt, previous.RecentMessageIdHashes.ToHashSet());
-        var found = new List<(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash)>();
+        var found = new List<(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash, string? MessageId)>();
         var hashesThisPoll = new HashSet<string>();
 
         // 復原通知時移回來的信，在原本的資料夾是新的編號，不是新信
@@ -110,7 +110,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 {
                     case null:
                         var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUri);
-                        found.Add((item, mail.ReceivedAt, tracked, hash));
+                        found.Add((item, mail.ReceivedAt, tracked, hash, mail.MessageId));
                         break;
                     case SkipReason.MovedOld or SkipReason.AlreadyNotified:
                         moved++;
@@ -130,7 +130,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         }
 
         var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous, watched, unavailable, ct);
-        var contents = await LoadContentsAsync([.. found.Select(f => f.Tracked)], ct);
+        var contents = await LoadContentsAsync([.. found.Select(f => (f.Tracked, f.MessageId))], ct);
         var sorted = found
             .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = MailNotifications.WithContent(f.Item, content.Content, content.PlainText) } : f)
             .OrderBy(f => f.ReceivedAt)
@@ -149,15 +149,15 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     }
 
     // 只抓要跳的信。抓不到或轉不出來的那一封不帶內文，其他照常
-    private async Task<Dictionary<string, MailBody>> LoadContentsAsync(IReadOnlyList<TrackedMail> mails, CancellationToken ct)
+    private async Task<Dictionary<string, MailBody>> LoadContentsAsync(IReadOnlyList<(TrackedMail Tracked, string? MessageId)> mails, CancellationToken ct)
     {
         var contents = new Dictionary<string, MailBody>();
         var maxBytes = mails.Count <= MailContent.ManyMails ? MailContent.NormalBytes : MailContent.CatchUpBytes;
         var (used, unreadable, unconvertible) = (0L, 0, 0);
-        foreach (var group in mails.GroupBy(m => m.Folder))
+        foreach (var group in mails.GroupBy(m => m.Tracked.Folder))
         {
-            var structures = await server.GetStructuresAsync(group.Key, [.. group.Select(m => m.Uid)], ct);
-            foreach (var mail in group)
+            var structures = await server.GetStructuresAsync(group.Key, [.. group.Select(m => m.Tracked.Uid)], ct);
+            foreach (var (mail, messageId) in group)
             {
                 if (structures is null || !structures.TryGetValue(mail.Uid, out var structure))
                 {
@@ -182,7 +182,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
 
                 try
                 {
-                    if (MailContent.Create(structure, text) is { } content) contents[mail.Id] = content;
+                    if (MailContent.Create(structure, text, mail, messageId) is { } content) contents[mail.Id] = content;
                 }
                 catch (FormatException)
                 {

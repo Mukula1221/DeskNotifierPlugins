@@ -27,7 +27,7 @@ internal sealed record FakeMail(
 /// </summary>
 internal sealed record FakePart(
     string Type, string Subtype, string Wire = "", string Encoding = "7BIT", string? Charset = null,
-    string? Disposition = null, string? FileName = null, IReadOnlyList<FakePart>? Children = null)
+    string? Disposition = null, string? FileName = null, IReadOnlyList<FakePart>? Children = null, string? Md5 = null)
 {
     public static FakePart Text(string text, string subtype = "PLAIN", string charset = "UTF-8", string encoding = "BASE64")
     {
@@ -53,7 +53,7 @@ internal sealed record FakePart(
         var parameters = Charset is not null ? $"(\"CHARSET\" \"{Charset}\")" : FileName is not null ? $"(\"NAME\" \"{EncodedName}\")" : "NIL";
         var lines = Type == "TEXT" ? $" {Wire.Split('\n').Length}" : "";
         var disposition = Disposition is null ? "NIL" : $"(\"{Disposition}\" (\"FILENAME\" \"{EncodedName}\"))";
-        return $"(\"{Type}\" \"{Subtype}\" {parameters} NIL NIL \"{Encoding}\" {Wire.Length}{lines} NIL {disposition} NIL NIL)";
+        return $"(\"{Type}\" \"{Subtype}\" {parameters} NIL NIL \"{Encoding}\" {Wire.Length}{lines} {(Md5 is null ? "NIL" : $"\"{Md5}\"")} {disposition} NIL NIL)";
     }
 
     // 主機只能送 ASCII，中文檔名用 RFC 2047 的寫法
@@ -362,6 +362,9 @@ internal sealed class FakeImapServer : IDisposable
     private List<FakeMail> Search(List<string> words)
     {
         var text = string.Join(' ', words.Skip(2));
+        if (System.Text.RegularExpressions.Regex.Match(text, @"HEADER MESSAGE-ID ""?([^""\s)]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } header)
+            return [.. (_selected?.Mails ?? []).Where(m => m.MessageId?.Contains(header.Groups[1].Value, StringComparison.Ordinal) == true).OrderBy(m => m.Uid)];
+
         var except = System.Text.RegularExpressions.Regex.Match(text, @"NOT \(?UID ([\d,:]+)");
         return [.. (_selected?.Mails ?? []).Where(m => m.Deleted && !(except.Success && IsIn(except.Groups[1].Value, m.Uid))).OrderBy(m => m.Uid)];
     }

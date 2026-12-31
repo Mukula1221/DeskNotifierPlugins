@@ -1,3 +1,5 @@
+using DeskNotifier.Plugins.Mail2000.Rules;
+
 namespace DeskNotifier.Plugins.Mail2000.Imap;
 
 /// <summary>
@@ -23,6 +25,12 @@ internal interface IMailServer : IDisposable
 
     // 抓文字段落的前 maxBytes 個 bytes，解碼成文字，不會把信標成已讀。主機不給這封時回傳 null
     Task<FetchedText?> FetchTextAsync(string folder, uint uid, MailTextPart part, int maxBytes, CancellationToken ct);
+
+    // 下載一個附件，解碼後邊抓邊寫，不會把信標成已讀。資料夾打不開、重建過或沒有這封信時回傳 false，什麼都沒寫
+    Task<bool> SaveAttachmentAsync(TrackedMail mail, string section, string? transferEncoding, Stream destination, CancellationToken ct);
+
+    // 用 Message-ID 找信，新的在前面。可能不只一封：Message-ID 是寄件人寫的，別人可以寫一樣的。資料夾打不開或沒有時是空的
+    Task<IReadOnlyList<TrackedMail>> FindAsync(string folder, string messageId, CancellationToken ct);
 
     // 加上或拿掉已讀記號。資料夾打不開，或 UIDVALIDITY 和 uidValidity 不一樣（重建過）時不改，回傳 false
     Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct);
@@ -70,7 +78,17 @@ internal sealed record MailStructure(MailTextPart? Text, IReadOnlyList<MailAttac
 internal sealed record MailTextPart(string Section, bool IsHtml, string? Charset, string? TransferEncoding, long Octets);
 
 /// <param name="Size">解碼後的大小，估算的。主機沒給時是 null。</param>
-internal sealed record MailAttachment(string Name, long? Size);
+internal sealed record MailAttachment(string Name, long? Size)
+{
+    /// <summary>IMAP 的段落編號，例如 "2"。</summary>
+    public string Section { get; init; } = "";
+
+    /// <summary>Content-Transfer-Encoding，例如 base64。沒有時是 null。</summary>
+    public string? TransferEncoding { get; init; }
+
+    /// <summary>寄信的程式寫的 Content-MD5，十六進位。多數的信沒有，文字檔的也不拿，是 null。</summary>
+    public string? Md5 { get; init; }
+}
 
 /// <param name="Bytes">從主機抓了幾個 bytes，解碼前的。</param>
 internal sealed record FetchedText(string Text, int Bytes);

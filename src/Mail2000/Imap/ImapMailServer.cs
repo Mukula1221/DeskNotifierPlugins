@@ -13,6 +13,9 @@ namespace DeskNotifier.Plugins.Mail2000.Imap;
 
 internal sealed class ImapMailServer : IMailServer
 {
+    // 附件一次抓多少，解碼前的
+    private const int PieceBytes = 512 * 1024;
+
     private const MessageSummaryItems SummaryItems =
         MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.InternalDate
         | MessageSummaryItems.Flags;
@@ -307,8 +310,66 @@ internal sealed class ImapMailServer : IMailServer
 
         var attachments = summary.Attachments.Select(a => new MailAttachment(
             a.FileName ?? a.ContentType.Name ?? "",
-            string.Equals(a.ContentTransferEncoding, "base64", StringComparison.OrdinalIgnoreCase) ? a.Octets * 3 / 4 : a.Octets));
+            string.Equals(a.ContentTransferEncoding, "base64", StringComparison.OrdinalIgnoreCase) ? a.Octets * 3 / 4 : a.Octets)
+        {
+            Section = a.PartSpecifier.Length == 0 ? "TEXT" : a.PartSpecifier, TransferEncoding = a.ContentTransferEncoding, Md5 = a.ContentType.IsMimeType("text", "*") ? null : ToHex(a.ContentMd5),
+        });
         return new MailStructure(part, [.. attachments]);
+    }
+
+    // 信裡寫的是 base64，使用者比對時看的是十六進位。文字檔的不拿：標準規定先把換行換成 CRLF 再算，和存下來的檔案不一定一樣
+    private static string? ToHex(string? md5)
+    {
+        var bytes = new byte[16];
+        return md5 is not null && Convert.TryFromBase64String(md5.Trim(), bytes, out var length) && length == bytes.Length ? Convert.ToHexStringLower(bytes) : null;
+    }
+
+    public async Task<bool> SaveAttachmentAsync(TrackedMail mail, string section, string? transferEncoding, Stream destination, CancellationToken ct)
+    {
+        var encoding = MimeUtils.TryParse(transferEncoding ?? "", out ContentEncoding parsed) ? parsed : ContentEncoding.Unspecified;
+        var decoder = DecoderFilter.Create(encoding);
+        var raw = new byte[PieceBytes];
+        var at = 0;
+        try
+        {
+            var source = await OpenReadOnlyAsync(mail.Folder, ct);
+            if (source.UidValidity != mail.UidValidity) return false;
+
+            // 一次抓一段，幾十 MB 的附件才不會整個放在記憶體。MailKit 用 BODY.PEEK 抓，不會把信標成已讀
+            while (true)
+            {
+                int length;
+                await using (var piece = await source.GetStreamAsync(new UniqueId(mail.Uid), section, at, PieceBytes, ct)) length = await piece.ReadAtLeastAsync(raw, PieceBytes, throwOnEndOfStream: false, ct);
+                var isLast = length < PieceBytes;
+                var decoded = isLast ? decoder.Flush(raw, 0, length, out var start, out var count) : decoder.Filter(raw, 0, length, out start, out count);
+                await destination.WriteAsync(decoded.AsMemory(start, count), ct);
+                if (isLast) return true;
+                at += PieceBytes;
+            }
+        }
+        catch (Exception error) when (at == 0 && (IsFolderProblem(error) || error is MessageNotFoundException))
+        {
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<TrackedMail>> FindAsync(string folder, string messageId, CancellationToken ct)
+    {
+        try
+        {
+            var target = await OpenReadOnlyAsync(folder, ct);
+            var found = await target.SearchAsync(SearchQuery.HeaderContains("Message-ID", messageId), ct);
+            if (found.Count == 0) return [];
+
+            // 主機找的是「包含這段文字」的，別人的 Message-ID 前後多幾個字也會找到
+            var wanted = MailRules.HashMessageId(messageId);
+            var mails = await target.FetchAsync(found, MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope, ct);
+            return [.. mails.Where(m => MailRules.HashMessageId(m.Envelope?.MessageId) == wanted).Select(m => m.UniqueId.Id).OrderDescending().Select(uid => new TrackedMail(folder, target.UidValidity, uid))];
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return [];
+        }
     }
 
     public async Task SignOutAsync(CancellationToken ct)

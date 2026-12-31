@@ -423,14 +423,17 @@ public class MailPollerTests
     {
         var checkpoint = await PollAndWaitAsync(null);
         var uid = _mailbox.Deliver("INBOX", Now);
-        _mailbox.SetBody("INBOX", uid, "測試環境好了\n請看 https://docs.example.com/guide", attachments: [new MailAttachment("報表.xlsx", 2048)]);
+        _mailbox.SetBody("INBOX", uid, "測試環境好了\n請看 https://docs.example.com/guide", attachments: [new MailAttachment("報表.xlsx", 2048) { Section = "2", TransferEncoding = "base64", Md5 = "9e107d9d372bb6826bd81d3542a419d6" }]);
 
         var content = Assert.Single((await PollAsync(checkpoint)).Items).Content;
 
         Assert.NotNull(content);
         Assert.Equal("測試環境好了\n請看 https://docs.example.com/guide", content.Text);
         Assert.Equal(ContentFormat.PlainText, content.Format);
-        Assert.Equal([new ContentAttachment("報表.xlsx", 2048)], content.Attachments);
+        var attachment = Assert.Single(content.Attachments);
+        Assert.Equal(("報表.xlsx", 2048L, new ContentChecksum("MD5", "9e107d9d372bb6826bd81d3542a419d6")), (attachment.Name, attachment.Size, attachment.Checksum));
+        var file = MailFile.Parse(attachment.Reference!)!;
+        Assert.Equal(("INBOX", uid, "2", "base64", $"{uid}.INBOX@example.com"), (file.Mail.Folder, file.Mail.Uid, file.Section, file.Encoding, file.MessageId));
         Assert.False(content.IsTruncated);
         Assert.Contains(_mailbox.Calls, c => StripConnection(c) == $"FetchText INBOX {uid} {MailContent.NormalBytes}");
     }

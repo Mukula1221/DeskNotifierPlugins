@@ -243,6 +243,16 @@ internal sealed class FakeMailbox
         }
     }
 
+    internal bool Has(TrackedMail mail)
+    {
+        lock (_gate) return Find(mail.Folder) is { IsBroken: false } folder && folder.Validity == mail.UidValidity && folder.Mails.Any(m => m.Uid == mail.Uid);
+    }
+
+    internal IReadOnlyList<TrackedMail> FindMails(string folder, string messageId)
+    {
+        lock (_gate) return Find(folder) is { IsBroken: false } target ? [.. target.Mails.Where(m => m.MessageId == messageId).Reverse().Select(m => new TrackedMail(folder, target.Validity, m.Uid))] : [];
+    }
+
     internal FetchedText? FetchText(string folder, uint uid, int maxBytes)
     {
         lock (_gate)
@@ -334,6 +344,20 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
     {
         await EnterAsync("FetchText", $"{folder} {uid} {maxBytes}", ct);
         return mailbox.FetchText(folder, uid, maxBytes);
+    }
+
+    public async Task<bool> SaveAttachmentAsync(TrackedMail mail, string section, string? transferEncoding, Stream destination, CancellationToken ct)
+    {
+        await EnterAsync("SaveAttachment", $"{mail.Folder} {mail.UidValidity} {mail.Uid} {section} {transferEncoding}", ct);
+        if (!mailbox.Has(mail)) return false;
+        await destination.WriteAsync(System.Text.Encoding.UTF8.GetBytes($"{mail.Folder} {mail.Uid} {section}"), ct);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<TrackedMail>> FindAsync(string folder, string messageId, CancellationToken ct)
+    {
+        await EnterAsync("Find", $"{folder} {messageId}", ct);
+        return mailbox.FindMails(folder, messageId);
     }
 
     public async Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct)

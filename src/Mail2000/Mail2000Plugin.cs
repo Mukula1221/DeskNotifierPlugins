@@ -26,7 +26,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "mail2000", "Mail2000", "收件夾和你自己建的資料夾有新信時跳通知。",
-        OwnVersion.Of(typeof(Mail2000Plugin)), new Version(1, 8, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
+        OwnVersion.Of(typeof(Mail2000Plugin)), new Version(1, 9, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =
@@ -159,6 +159,25 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
             var folders = await server.ListFoldersAsync(ct);
             await server.SignOutAsync(ct);
             return FolderSelection.Choices(folders);
+        }
+        catch (Exception e) when (Translate(e, ct) is { } translated)
+        {
+            throw translated;
+        }
+    }
+
+    /// <inheritdoc />
+    public override async Task<bool> LoadFileAsync(string reference, FieldValues values, Stream destination, CancellationToken ct)
+    {
+        if (MailFile.Parse(reference) is not { } file) return false;
+
+        using var server = _connect();
+        try
+        {
+            await server.SignInAsync(values.Url("server").Host, values.Text("account"), values.Secret("password") ?? "", ct);
+            var isSaved = await MailFiles.SaveAsync(server, file, destination, ct);
+            await server.SignOutAsync(ct);
+            return isSaved;
         }
         catch (Exception e) when (Translate(e, ct) is { } translated)
         {
