@@ -14,7 +14,7 @@ internal static class MattermostErrors
         HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded } => "Mattermost 回傳的資料太大",
         SocketException or IOException or TimeoutException or HttpRequestException or WebSocketException
             or TaskCanceledException { InnerException: TimeoutException }
-            => "連不到主機，請確認有沒有連上公司網路或 VPN",
+            => Reasons.CannotConnect,
         _ => null,
     };
 

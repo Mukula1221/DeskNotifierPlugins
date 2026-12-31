@@ -33,7 +33,7 @@ public class GitLabApiTests
     {
         _host.Intercept = _ => FakeHost.Reply(HttpStatusCode.NotFound, "<html>", "text/html");
 
-        Assert.Equal("這個網址不是 GitLab", (await Assert.ThrowsAsync<PluginUnreachableException>(() => ConnectAsync())).Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", (await Assert.ThrowsAsync<PluginUnreachableException>(() => ConnectAsync())).Message);
     }
 
     [Theory]

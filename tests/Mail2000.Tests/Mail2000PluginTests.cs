@@ -86,7 +86,7 @@ public class Mail2000PluginTests
             .Invoke(new Mail2000Plugin(), [values])!;
 
     private const string Password = "pw-secret-456";
-    private const string Unreachable = "連不到信箱主機，請確認網址，或有沒有連上公司網路";
+    private const string Unreachable = "請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。";
     private static readonly DateTimeOffset Start = new(2026, 12, 7, 1, 0, 0, TimeSpan.Zero);
 
     private static FieldValues Values() => new(

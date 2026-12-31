@@ -71,7 +71,7 @@ public class MattermostApiTests
 
         var ex = await Assert.ThrowsAsync<PluginUnreachableException>(() => ConnectAsync(handler, "https://chat.example.com/a"));
 
-        Assert.Equal("這個網址不是 Mattermost", ex.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", ex.Message);
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public class MattermostApiTests
 
         var ex = await Assert.ThrowsAsync<PluginUnreachableException>(() => api.GetMeAsync(CancellationToken.None));
 
-        Assert.Equal("連不到主機，請確認有沒有連上公司網路或 VPN", ex.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", ex.Message);
     }
 
     [Fact]

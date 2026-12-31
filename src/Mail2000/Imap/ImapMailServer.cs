@@ -65,7 +65,7 @@ internal sealed class ImapMailServer : IMailServer
         }
         catch (ImapProtocolException error)
         {
-            // 連線已經建好，登入時才斷線或回怪東西，不是「這個網址不是收信主機」。改成一般的斷線，MailErrors 才不會講錯原因
+            // 連線已經建好，登入時才斷線或回怪東西，改成一般的斷線，MailErrors 才認得
             throw new IOException("登入時連線中斷", error);
         }
     }

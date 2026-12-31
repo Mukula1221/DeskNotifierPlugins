@@ -20,7 +20,7 @@ internal sealed partial class GitHubApi : IGitHubApi
     /// <param name="handler">Dispose 時一起關掉。</param>
     public GitHubApi(Uri address, string token, HttpMessageHandler handler, TimeProvider time)
     {
-        (_rest, _token) = (new RestClient(handler, "連不到 GitHub，請確認網路", time), token);
+        (_rest, _token) = (new RestClient(handler, time), token);
         (Server, _api, _graphQl) = address.Host switch
         {
             "github.com" or "www.github.com" or "api.github.com" => (new Uri("https://github.com/"), new Uri("https://api.github.com/"), new Uri("https://api.github.com/graphql")),

@@ -41,7 +41,7 @@ public class MailErrorsTests
 
         var result = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: true));
 
-        Assert.Equal("這個網址的主機沒有提供收信服務", result.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", result.Message);
     }
 
     public static TheoryData<Exception> ConnectionLosses() =>
@@ -60,7 +60,7 @@ public class MailErrorsTests
     {
         var result = Assert.IsType<PluginUnreachableException>(MailErrors.Translate(error, duringConnect: false));
 
-        Assert.Equal("連不到信箱主機，請確認網址，或有沒有連上公司網路", result.Message);
+        Assert.Equal("請確認網址是否正確、伺服器是否有啟動以及您的網路狀態。", result.Message);
         Assert.Same(error, result.InnerException);
     }
 
