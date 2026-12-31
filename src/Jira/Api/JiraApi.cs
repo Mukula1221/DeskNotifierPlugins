@@ -8,7 +8,7 @@ namespace DeskNotifier.Plugins.Jira.Api;
 /// </summary>
 internal abstract class JiraApi(RestClient rest, Uri server, string version, JiraSignIn signIn) : IJiraApi
 {
-    private const string IssueFields = "summary,project,creator,reporter,assignee,watches,created,description,comment";
+    private const string IssueFields = "summary,project,creator,reporter,assignee,watches,created,description,comment,attachment";
 
     public Uri Server { get; } = server;
 
@@ -43,6 +43,8 @@ internal abstract class JiraApi(RestClient rest, Uri server, string version, Jir
         return ReadIssue(doc.RootElement);
     }
 
+    public abstract Task<bool> SaveAttachmentAsync(Attachment attachment, Stream destination, CancellationToken ct);
+
     public abstract Task<IReadOnlyList<JiraProject>> GetProjectsAsync(CancellationToken ct);
 
     public abstract string MentionOf(JiraUser user);
@@ -54,6 +56,8 @@ internal abstract class JiraApi(RestClient rest, Uri server, string version, Jir
     protected abstract JiraUser ReadUser(JsonElement json);
 
     protected Task<RestReply> GetAsync(string path, CancellationToken ct) => rest.SendAsync(HttpMethod.Get, new Uri(Entry, "rest/api/2/" + path), signIn.Apply, ct);
+
+    protected Task<bool> DownloadAsync(Uri address, Stream destination, CancellationToken ct) => rest.DownloadAsync(address, signIn.Apply, destination, ct);
 
     protected Task<RestReply> GetWithoutSignInAsync(Uri address, CancellationToken ct) => rest.SendAsync(HttpMethod.Get, address, null, ct);
 
@@ -87,7 +91,13 @@ internal abstract class JiraApi(RestClient rest, Uri server, string version, Jir
                 .. json.Child("changelog").List("histories")
                     .Select(h => new Change(h.Text("id"), UserOrNull(h.Child("author")), h.Time("created") ?? default, [.. h.List("items").Select(ReadField)]))
                     .OrderBy(h => h.At),
-            ]);
+            ])
+        {
+            Attachments = [.. fields.List("attachment").Select(a => new Attachment(a.Text("id"), a.Text("filename"), a.Text("mimeType"), a.Text("content"))
+            {
+                Size = a.Number("size") is > 0 and var size ? size : null, CreatedAt = a.Time("created") ?? DateTimeOffset.MinValue,
+            })],
+        };
     }
 
     private JiraUser? UserOrNull(JsonElement json) => json.ValueKind == JsonValueKind.Object ? ReadUser(json) : null;
@@ -120,6 +130,17 @@ internal sealed class ServerJiraApi(RestClient rest, Uri server, string version,
     {
         using var doc = Read(await GetAsync("project", ct));
         return [.. doc.RootElement.Items().Select(ReadProject).Take(Limits.ListedProjects)];
+    }
+
+    // 主機一律用使用者填的，只有路徑照 Jira 給的。管理員設定的網址可能是內部的名稱，也可能是別人改過的
+    public override Task<bool> SaveAttachmentAsync(Attachment attachment, Stream destination, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(attachment.Address, UriKind.Absolute, out var given) || given.Scheme is not ("https" or "http")
+            || !given.AbsolutePath.Contains($"/secure/attachment/{attachment.Id}/", StringComparison.Ordinal)) return Task.FromResult(false);
+
+        // 兩條斜線開頭的路徑當成相對網址的話，會連到別的主機，帳號密碼跟著送過去。所以拿掉多的斜線，直接接在主機後面
+        var path = given.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped).TrimStart('/');
+        return DownloadAsync(new Uri($"{Server.GetLeftPart(UriPartial.Authority)}/{path}"), destination, ct);
     }
 
     public override string MentionOf(JiraUser user) => $"[~{user.Name}]";
@@ -189,6 +210,10 @@ internal sealed class CloudJiraApi(RestClient rest, Uri server, string version, 
             if (page.Count == 0 || doc.RootElement.Flag("isLast") || found.Count >= Limits.ListedProjects) return found;
         }
     }
+
+    // 不加 redirect 的話會轉到 Atlassian 放檔案的主機
+    public override Task<bool> SaveAttachmentAsync(Attachment attachment, Stream destination, CancellationToken ct) =>
+        DownloadAsync(new Uri(Entry, $"rest/api/2/attachment/content/{Uri.EscapeDataString(attachment.Id)}?redirect=false"), destination, ct);
 
     public override string MentionOf(JiraUser user) => $"[~accountid:{user.Id}]";
 

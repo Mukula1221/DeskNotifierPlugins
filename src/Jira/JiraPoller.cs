@@ -45,7 +45,7 @@ internal sealed class JiraPoller(JiraSession session, JiraSettings settings, Act
             {
                 var topics = _rules.Decide(issue, what);
                 if (topics.Count == 0) continue;
-                items.Add((NotificationFactory.Create(issue, what, topics, session.Me, comment => _api.AddressOf(issue.Key, comment), log), new Tracked(what.Id, issue.Id, what.At)));
+                items.Add((NotificationFactory.Create(issue, what, topics, session.Me, comment => _api.AddressOf(issue.Key, comment), new Attachments(issue, _api.Server), log), new Tracked(what.Id, issue.Id, what.At)));
             }
         }
 

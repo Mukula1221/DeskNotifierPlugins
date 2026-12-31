@@ -10,10 +10,10 @@ internal sealed class Bench
 {
     private JiraSession? _session;
 
-    public Bench(Flavor flavor = Flavor.Old)
+    public Bench(Flavor flavor = Flavor.Old, HashSet<string>? scopes = null)
     {
         Time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 27, 2, 0, 0, TimeSpan.Zero));
-        Host = new FakeJira(Time, flavor);
+        Host = new FakeJira(Time, flavor) { Scopes = scopes };
         Settings = new Dictionary<string, string>
         {
             ["server"] = "https://jira.example.com", ["signIn"] = flavor == Flavor.Cloud ? "cloud" : "password", ["account"] = "ming.lee", ["email"] = Host.Email,
@@ -64,5 +64,12 @@ internal sealed class Bench
     {
         _session?.Dispose();
         _session = null;
+    }
+
+    /// <summary>用新的連線下載通知裡的檔案，和主程式打開通知時一樣。不見了是 null。</summary>
+    public async Task<byte[]?> LoadAsync(string reference)
+    {
+        using var file = new MemoryStream();
+        return await new JiraPlugin(() => Host, Time).LoadFileAsync(reference, Values, file, CancellationToken.None) ? file.ToArray() : null;
     }
 }

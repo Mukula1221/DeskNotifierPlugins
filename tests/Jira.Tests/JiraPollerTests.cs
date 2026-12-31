@@ -28,6 +28,109 @@ public class JiraPollerTests
         Assert.Single((await _bench.PollAsync()).Items);
     }
 
+    // 自架版的縮圖外面包著連到原圖的連結，雲端版直接是下載的網址
+    [Theory]
+    [InlineData(Flavor.Old, "<p>畫面如下：</p><p><span class=\"image-wrap\"><a id=\"77_thumb\" href=\"https://jira.example.com/secure/attachment/77/77_a.png\"><img src=\"https://jira.example.com/secure/thumbnail/77/_thumb_77.png\" align=\"absmiddle\" /></a></span></p>")]
+    [InlineData(Flavor.New, "<p>畫面如下：</p><p><img src=\"https://jira.example.com/secure/attachment/77/77_a.png\" /></p>")]
+    [InlineData(Flavor.Cloud, "<p>畫面如下：</p><p><img src=\"/rest/api/3/attachment/content/77\" alt=\"\"></p>")]
+    public async Task Images_AreTheAttachmentsOfTheIssue(Flavor flavor, string html)
+    {
+        var bench = new Bench(flavor);
+        var issue = bench.Host.AddIssue("SHOP-1", assignee: bench.Host.Me);
+        issue.Attachments.Add(new FakeAttachment("77", "登入 (1).png", "image/png", [1, 2, 3]));
+        await bench.PollAsync();
+        bench.Host.Comment(issue, bench.Host.Hua, "畫面如下：!a.png|thumbnail!", html);
+
+        var item = Assert.Single((await bench.PollAsync()).Items);
+
+        Assert.Equal("按鈕按不下去\n畫面如下： [圖片]", item.Body);
+        Assert.Equal("畫面如下：\n\n![登入 (1).png](https://jira.example.com/secure/attachment/77/%E7%99%BB%E5%85%A5%20%281%29.png)", item.Content!.Text);
+        Assert.Equal([1, 2, 3], await bench.LoadAsync(Assert.Single(item.Content.Media).Reference));
+        Assert.Equal(new ContentAttachment("登入 (1).png", 3) { Reference = item.Content.Media[0].Reference }, Assert.Single(item.Content.Attachments));
+
+        // 帳號密碼只送到使用者填的主機，不照 Jira 給的網址連
+        Assert.All(bench.Host.Requests, r => Assert.Equal("jira.example.com", r.Address.Host));
+    }
+
+    // 表情符號也是圖片，不能每個都變成連結
+    [Fact]
+    public async Task OtherImages_AreNotLoaded()
+    {
+        var issue = Host.AddIssue("SHOP-1", assignee: Me);
+        issue.Attachments.Add(new FakeAttachment("78", "log.txt", "text/plain", [1]));
+        await _bench.PollAsync();
+        Host.Comment(issue, Hua, "好", "<p>好 <img class=\"emoticon\" src=\"https://jira.example.com/images/icons/emoticons/smile.png\" alt=\"\"> <img src=\"https://other.example/a.png\"> <img src=\"https://jira.example.com/secure/attachment/78/log.txt\"> <img src=\"https://jira.example.com/secure/attachment/99/gone.png\" alt=\"別張單的\"></p>");
+
+        var item = Assert.Single((await _bench.PollAsync()).Items);
+
+        Assert.Equal("好 ![圖片](https://other.example/a.png) 別張單的", item.Content!.Text);
+        Assert.Empty(item.Content.Media);
+    }
+
+    // 每則通知都列整張單的附件，不管是哪一種事。新的在前面
+    [Fact]
+    public async Task EveryNotification_ListsAllAttachmentsOfTheIssue()
+    {
+        var issue = Host.AddIssue("SHOP-1", assignee: Me);
+        issue.Attachments.Add(new FakeAttachment("77", "舊的.txt", "text/plain", [1]));
+        issue.Attachments.Add(new FakeAttachment("78", "新的.zip", "application/zip", [1, 2]));
+        await _bench.PollAsync();
+        Host.Change(issue, Hua, ("status", "1", "待辦", "3", "處理中"));
+        var changed = Assert.Single((await _bench.PollAsync()).Items);
+        Host.Comment(issue, Hua, "好");
+        NotificationItem[] items = [changed, Assert.Single((await _bench.PollAsync()).Items)];
+
+        Assert.All(items, i => Assert.Equal([("新的.zip", 2L), ("舊的.txt", 1L)], i.Content!.Attachments.Select(a => (a.Name, a.Size!.Value))));
+        Assert.Equal([1, 2], await _bench.LoadAsync(items[0].Content!.Attachments[0].Reference!));
+        Assert.Null(await _bench.LoadAsync("99|https://jira.example.com/secure/attachment/99/gone.png"));
+        Assert.Null(await _bench.LoadAsync("別的插件的代號"));
+    }
+
+    // 主機後面多一條斜線的網址，路徑會變成兩條斜線開頭，當成相對網址的話就連到別的主機，帳號密碼跟著送過去
+    [Theory]
+    [InlineData("https://jira.example.com//evil.example/secure/attachment/77/a.txt")]
+    [InlineData("https://jira.example.com//evil.example/a.txt")]
+    [InlineData("https://jira.example.com/rest/api/2/myself")]
+    [InlineData("https://jira.example.com/secure/attachment/78/a.txt")]
+    [InlineData("https://jira.example.com/secure/attachment/77/../../../rest/api/2/myself")]
+    [InlineData("/secure/attachment/77/a.txt")]
+    public async Task Attachment_IsOnlyLoadedFromTheServerTheUserEntered(string address)
+    {
+        var issue = _bench.Host.AddIssue("SHOP-1");
+        issue.Attachments.Add(new FakeAttachment("77", "a.txt", "text/plain", [1]));
+
+        Assert.Null(await _bench.LoadAsync($"77|{address}"));
+
+        Assert.All(_bench.Host.Requests, r => Assert.Equal("jira.example.com", r.Address.Host));
+        Assert.DoesNotContain(_bench.Host.Requests, r => r.Path.Contains("/78/", StringComparison.Ordinal));
+    }
+
+    // Jira 的網址設定結尾多一條斜線時，給的下載網址就是這樣，一樣要抓得到
+    [Fact]
+    public async Task Attachment_IsLoaded_WhenTheBaseUrlEndsWithASlash()
+    {
+        var issue = _bench.Host.AddIssue("SHOP-1");
+        issue.Attachments.Add(new FakeAttachment("77", "a.txt", "text/plain", [1]));
+
+        Assert.Equal([1], await _bench.LoadAsync("77|http://jira-old.internal.example//secure/attachment/77/a.txt"));
+    }
+
+    [Fact]
+    public async Task Images_InTheDescription_AreLoaded_WithAnApiTokenThatHasScopes()
+    {
+        var bench = new Bench(Flavor.Cloud, ["read:jira-user", "read:jira-work"]);
+        await bench.PollAsync();
+        var issue = bench.Host.Create("SHOP-2", bench.Host.Hua, assignee: bench.Host.Me, description: "畫面");
+        issue.Attachments.Add(new FakeAttachment("77", "a.png", "image/png", [5]));
+        issue.DescriptionHtml = "<p><img src=\"/rest/api/3/attachment/content/77\"></p>";
+
+        var item = Assert.Single((await bench.PollAsync()).Items);
+
+        Assert.Equal([5], await bench.LoadAsync(Assert.Single(item.Content!.Media).Reference));
+        Assert.EndsWith("/attachment/content/77", bench.Host.Requests[^1].Path, StringComparison.Ordinal);
+        Assert.Equal("api.atlassian.com", bench.Host.Requests[^1].Address.Host);
+    }
+
     /// <summary>設計「通知的寫法」：每一種事的標題和內文，以及拿掉勾之後就不通知。</summary>
     [Theory]
     [InlineData("assigned", "王小華 把 SHOP-1 指派給你", "按鈕按不下去")]

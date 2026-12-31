@@ -46,7 +46,7 @@ public class JiraPluginTests
     {
         var info = new JiraPlugin().Info;
 
-        Assert.Equal(("jira", "Jira", new Version(0, 16, 0)), (info.Id, info.Name, info.MinimumHostVersion));
+        Assert.Equal(("jira", "Jira", new Version(1, 9, 0)), (info.Id, info.Name, info.MinimumHostVersion));
         Assert.Equal(ProjectVersion.Of("Jira"), info.Version);
         PluginContractChecks.CheckDescription(new JiraPlugin());
     }

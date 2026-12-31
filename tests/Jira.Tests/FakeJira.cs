@@ -24,6 +24,8 @@ internal sealed record FakeComment(string Id, FakeUser By, string Body, string H
 /// <param name="Items">欄位、原本的編號、原本的文字、新的編號、新的文字。</param>
 internal sealed record FakeChange(string Id, FakeUser? By, DateTimeOffset At, IReadOnlyList<(string Field, string? From, string? FromText, string? To, string? ToText)> Items);
 
+internal sealed record FakeAttachment(string Id, string Name, string MimeType, byte[] Bytes);
+
 internal sealed class FakeIssue
 {
     public required string Id { get; init; }
@@ -35,9 +37,13 @@ internal sealed class FakeIssue
     public FakeUser? Reporter { get; set; }
     public string Status { get; set; } = "待辦";
     public string Description { get; set; } = "";
+
+    /// <summary>Jira 轉好的 HTML，沒給的話包成一段。</summary>
+    public string? DescriptionHtml { get; set; }
     public HashSet<FakeUser> Watchers { get; } = [];
     public List<FakeComment> Comments { get; } = [];
     public List<FakeChange> Changes { get; } = [];
+    public List<FakeAttachment> Attachments { get; } = [];
     public DateTimeOffset UpdatedAt { get; set; }
 
     /// <summary>單獨查這張單時回的狀態碼，平常是 200。</summary>
@@ -144,6 +150,13 @@ internal sealed partial class FakeJira(FakeTimeProvider time, Flavor flavor) : F
         var isGateway = flavor == Flavor.Cloud && request.Address.Host == "api.atlassian.com";
         if (flavor == Flavor.Cloud && !isGateway && request.Path == "/_edge/tenant_info") return Ok(new { cloudId = CloudId });
 
+        if (flavor != Flavor.Cloud && request.Path.StartsWith("/secure/attachment/", StringComparison.Ordinal))
+        {
+            // 沒登入時轉到登入畫面
+            var file = Issues.SelectMany(i => i.Attachments).FirstOrDefault(a => request.Path == $"/secure/attachment/{a.Id}/{Uri.EscapeDataString(a.Name)}");
+            return !IsSignedIn(request, false, out _) ? Reply(HttpStatusCode.Found, headers: ("Location", "https://jira.example.com/login.jsp")) : file is null ? Reply(HttpStatusCode.NotFound) : File(file);
+        }
+
         var root = isGateway ? $"/ex/jira/{CloudId}/rest/api/2/" : "/rest/api/2/";
         if (!request.Path.StartsWith(root, StringComparison.Ordinal)) return Reply(HttpStatusCode.NotFound, "<html>找不到</html>", "text/html");
 
@@ -160,10 +173,15 @@ internal sealed partial class FakeJira(FakeTimeProvider time, Flavor flavor) : F
             "search/jql" when flavor == Flavor.Cloud => Search(request),
             "project" => Ok(Projects().Select(p => new { id = "1", key = p, name = $"{p} 專案" })),
             "project/search" when flavor == Flavor.Cloud => ProjectPage(request),
-            var one when OneIssue().Match(one) is { Success: true } m && Issues.Find(i => i.Id == m.Groups[1].Value) is { } issue => Single(issue),
+            var one when OneIssue().Match(one) is { Success: true } m && Issues.Find(i => i.Id == m.Groups[1].Value) is { } issue => Single(request, issue),
+            var one when flavor == Flavor.Cloud && one.StartsWith("attachment/content/", StringComparison.Ordinal) && Issues.SelectMany(i => i.Attachments).FirstOrDefault(a => one.EndsWith($"/{a.Id}", StringComparison.Ordinal)) is { } file =>
+                request.Query("redirect") == "false" ? File(file) : Reply(HttpStatusCode.SeeOther, headers: ("Location", "https://api.media.example/file")),
             _ => Fail(HttpStatusCode.NotFound, "Issue Does Not Exist"),
         };
     }
+
+    private static HttpResponseMessage File(FakeAttachment file) =>
+        new(HttpStatusCode.OK) { Content = new ByteArrayContent(file.Bytes) { Headers = { ContentType = new(file.MimeType) } } };
 
     private bool IsSignedIn(Received request, bool isGateway, out HttpResponseMessage refused)
     {
@@ -222,7 +240,7 @@ internal sealed partial class FakeJira(FakeTimeProvider time, Flavor flavor) : F
             : Ok(new { issues = found.Skip(at).Take(size), isLast = true });
     }
 
-    private HttpResponseMessage Single(FakeIssue issue)
+    private HttpResponseMessage Single(Received request, FakeIssue issue)
     {
         if (issue.IsHuge) return Reply(HttpStatusCode.OK, new string(' ', CommonLimits.MaxResponseSize + 1));
         if (issue.Answers != HttpStatusCode.OK) return Fail(issue.Answers, "problem");
@@ -235,6 +253,12 @@ internal sealed partial class FakeJira(FakeTimeProvider time, Flavor flavor) : F
             ["watches"] = new { watchCount = issue.Watchers.Count, isWatching = issue.Watchers.Contains(Me) },
             ["comment"] = new { startAt = 0, maxResults = issue.Comments.Count, total = issue.Comments.Count, comments = issue.Comments.Select(c => new { id = c.Id, author = User(c.By), body = c.Body, created = Time(c.At), updated = Time(c.At) }) },
         };
+        // 網址用管理員設定的主機，和使用者填的可能不一樣
+        if (request.Query("fields")!.Split(',').Contains("attachment"))
+        {
+            fields["attachment"] = issue.Attachments.Select(a => new { id = a.Id, filename = a.Name, mimeType = a.MimeType, size = a.Bytes.Length, created = Time(issue.CreatedAt.AddMinutes(int.Parse(a.Id))), content = flavor == Flavor.Cloud ? $"https://jira.example.com/rest/api/2/attachment/content/{a.Id}" : $"http://jira-old.internal.example/secure/attachment/{a.Id}/{Uri.EscapeDataString(a.Name)}" });
+        }
+
         if (flavor != Flavor.Old) fields["creator"] = User(issue.Creator);
 
         // 雲端版的異動紀錄是新的在前
@@ -244,7 +268,7 @@ internal sealed partial class FakeJira(FakeTimeProvider time, Flavor flavor) : F
             id = issue.Id, key = issue.Key, fields,
             renderedFields = new
             {
-                description = issue.Description.Length > 0 ? $"<p>{WebUtility.HtmlEncode(issue.Description)}</p>" : "",
+                description = issue.DescriptionHtml ?? (issue.Description.Length > 0 ? $"<p>{WebUtility.HtmlEncode(issue.Description)}</p>" : ""),
                 comment = new { comments = issue.Comments.Select(c => new { id = c.Id, body = c.Html, created = "剛剛" }) },
             },
             changelog = new

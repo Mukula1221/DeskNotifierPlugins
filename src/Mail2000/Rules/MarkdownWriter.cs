@@ -17,6 +17,9 @@ internal sealed record MdText(string Text, TextStyle Style) : MdRun;
 
 internal sealed record MdLink(string Text, Uri Target) : MdRun;
 
+/// <param name="Address">可以直接寫進 Markdown 的網址，沒有空白和括號。</param>
+internal sealed record MdImage(string Alt, string Address) : MdRun;
+
 internal sealed record MdBreak : MdRun;
 
 internal abstract record MdBlock;
@@ -91,6 +94,7 @@ internal static class MarkdownWriter
     {
         MdText text => text.Text,
         MdLink link => link.Text,
+        MdImage => "[圖片]",
         _ => "\n",
     }));
 
@@ -173,6 +177,10 @@ internal static class MarkdownWriter
                     break;
                 case MdLink link:
                     output.Append('[').Append(Escape(link.Text, ref atLineStart)).Append("](").Append(Destination(link.Target)).Append(')');
+                    atLineStart = false;
+                    break;
+                case MdImage image:
+                    output.Append("![").Append(Escape(image.Alt, ref atLineStart)).Append("](").Append(image.Address).Append(')');
                     atLineStart = false;
                     break;
                 case MdText text:

@@ -12,11 +12,13 @@ internal static class NotificationFactory
 
     /// <param name="topics">打開的那幾種，標題用第一個。</param>
     /// <param name="address">組出這張單的網址，參數是留言的編號。</param>
-    public static NotificationItem Create(Issue issue, Happening what, IReadOnlyList<JiraTopic> topics, JiraUser me, Func<string?, Uri> address, Action<string> log)
+    /// <param name="attachments">這張單的附件，內文裡的圖片從這裡找。</param>
+    public static NotificationItem Create(
+        Issue issue, Happening what, IReadOnlyList<JiraTopic> topics, JiraUser me, Func<string?, Uri> address, Attachments attachments, Action<string> log)
     {
         var chosen = what.Changes.Where(c => topics.Contains(Fields.TopicOf(c, me))).ToList();
-        var (markdown, plain) = what.Comment is { } comment ? Convert(comment.Html, comment.Body, log)
-            : what.IsCreation || topics[0] == JiraTopic.Mentioned ? Convert(issue.DescriptionHtml, issue.Description, log) : ("", "");
+        var (markdown, plain) = what.Comment is { } comment ? Convert(comment.Html, comment.Body, attachments, log)
+            : what.IsCreation || topics[0] == JiraTopic.Mentioned ? Convert(issue.DescriptionHtml, issue.Description, attachments, log) : ("", "");
         var preview = plain.Length > 0 ? TextTools.Preview(plain)
             : topics[0] == JiraTopic.Assigned ? ""
             : topics[0] == JiraTopic.Status ? Fields.Show(chosen.Find(c => c.Field == "status") ?? chosen[0])
@@ -27,8 +29,15 @@ internal static class NotificationFactory
         return new NotificationItem(
             what.Id, TitleOf(issue, what, topics[0], chosen), Contents.Body(issue.Summary, preview), what.At, address(what.Comment?.Id), JiraTopics.KindOf(topics[0]), IsCatchUp: false)
         {
-            Content = Contents.Markdown(list.Length > 0 && markdown.Length > 0 ? $"{list}\n\n{markdown}" : list + markdown),
+            Content = ContentOf(list.Length > 0 && markdown.Length > 0 ? $"{list}\n\n{markdown}" : list + markdown, attachments),
         };
+    }
+
+    // 沒有文字、只有附件的也要看得到附件
+    private static MessageContent? ContentOf(string markdown, Attachments attachments)
+    {
+        var content = Contents.Markdown(markdown, attachments.Found);
+        return attachments.All is { Count: > 0 } all ? (content ?? new MessageContent("", ContentFormat.Markdown)) with { Attachments = all } : content;
     }
 
     private static string TitleOf(Issue issue, Happening what, JiraTopic topic, List<FieldChange> chosen)
@@ -54,13 +63,13 @@ internal static class NotificationFactory
     private static string Joined(IReadOnlyList<string> names) => (char.IsAscii(names[0][0]) ? " " : "") + string.Join('、', names);
 
     // 沒有轉好的 HTML，或轉換不了時，顯示 Jira 原本的文字
-    private static (string Markdown, string Plain) Convert(string html, string raw, Action<string> log)
+    private static (string Markdown, string Plain) Convert(string html, string raw, Attachments attachments, Action<string> log)
     {
         (string, string) Original() => (TextTools.EscapeMarkdownLines(raw), raw);
         return Contents.Convert(() =>
         {
             if (html.Length == 0) return Original();
-            var converted = HtmlToMarkdown.Convert(html.Length > MaxHtml ? html[..MaxHtml] : html);
+            var converted = HtmlToMarkdown.Convert(html.Length > MaxHtml ? html[..MaxHtml] : html, attachments.Find);
             return (converted.Markdown, converted.PlainText);
         }, Original, log);
     }

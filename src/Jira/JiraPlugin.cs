@@ -22,7 +22,7 @@ public sealed class JiraPlugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "jira", "Jira", "有單指派給你、有人提到你，或你的單有新留言、改狀態時跳通知。",
-        OwnVersion.Of(typeof(JiraPlugin)), new Version(0, 16, 0), "M4 4h16v16H4zM8 12l3 3 5-6", "#0052CC");
+        OwnVersion.Of(typeof(JiraPlugin)), new Version(1, 9, 0), "M4 4h16v16H4zM8 12l3 3 5-6", "#0052CC");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =
@@ -56,6 +56,16 @@ public sealed class JiraPlugin : PollingNotifierPlugin
         using var session = await ConnectAsync(values, _createHandler(), _time, _ => { }, ct);
         var projects = await session.Api.GetProjectsAsync(ct);
         return [.. projects.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => new FieldChoice(p.Key, $"{p.Name}（{p.Key}）"))];
+    }
+
+    /// <inheritdoc />
+    public override async Task<bool> LoadFileAsync(string reference, FieldValues values, Stream destination, CancellationToken ct)
+    {
+        if (Attachment.Parse(reference) is not { } attachment) return false;
+
+        // 雲端版要登入過才知道走哪一個入口
+        using var session = await ConnectAsync(values, _createHandler(), _time, _ => { }, ct);
+        return await session.Api.SaveAttachmentAsync(attachment, destination, ct);
     }
 
     /// <summary>找到 Jira、確認登入得了。</summary>

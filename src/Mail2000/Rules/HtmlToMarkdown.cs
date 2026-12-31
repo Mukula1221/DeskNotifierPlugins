@@ -9,9 +9,14 @@ namespace DeskNotifier.Plugins.Mail2000.Rules;
 /// <param name="IsTruncated">內文太長，<see cref="Markdown"/> 只寫了前面幾個區塊。</param>
 internal sealed record ConvertedHtml(string Markdown, string PlainText, bool IsTruncated);
 
+/// <summary>要寫成 Markdown 圖片的一張圖。</summary>
+/// <param name="Address">可以直接寫進 Markdown 的網址，沒有空白和括號。</param>
+/// <param name="Name">HTML 沒有替代文字時用這個。</param>
+internal sealed record HtmlImage(string Address, string Name);
+
 /// <summary>
 /// 把只有 HTML 的信轉成主程式看得懂的 Markdown：段落、標題、粗體、斜體、刪除線、清單、引言、程式碼、分隔線、表格和連結。
-/// 不連網：圖片只留替代文字，script、style 和隱藏的元素不輸出。只有 http 和 https 的連結保留網址。
+/// 不連網：圖片只留替代文字（呼叫的人可以決定哪些要留下網址），script、style 和隱藏的元素不輸出。只有 http 和 https 的連結保留網址。
 /// </summary>
 internal static partial class HtmlToMarkdown
 {
@@ -30,10 +35,11 @@ internal static partial class HtmlToMarkdown
         "footer", "form", "header", "html", "legend", "li", "main", "nav", "p", "section", "summary", "tbody", "td", "tfoot", "th", "thead", "tr",
     ];
 
+    /// <param name="imageOf">從 <c>src</c> 決定圖片怎麼寫，回傳 null 就只留替代文字。沒給的話全部只留替代文字。</param>
     /// <exception cref="FormatException">巢狀超過 <see cref="MaxDepth"/> 層。</exception>
-    public static ConvertedHtml Convert(string html)
+    public static ConvertedHtml Convert(string html, Func<string, HtmlImage?>? imageOf = null)
     {
-        var blocks = new Builder().Build(HtmlTree.Parse(html, MaxDepth));
+        var blocks = new Builder(imageOf ?? (_ => null)).Build(HtmlTree.Parse(html, MaxDepth));
         var (markdown, isTruncated) = MarkdownWriter.Markdown(blocks, MaxMarkdownLength);
         return new ConvertedHtml(markdown, MarkdownWriter.PlainText(blocks), isTruncated);
     }
@@ -107,7 +113,7 @@ internal static partial class HtmlToMarkdown
 
     private sealed record Cell(IReadOnlyList<MdBlock> Blocks, int Span, bool HasTable);
 
-    private sealed class Builder
+    private sealed class Builder(Func<string, HtmlImage?> imageOf)
     {
         // 閱讀畫面的清單和引言最多畫 8 層，更深的畫在第 8 層，轉換也停在 8 層
         // 每多一層，裡面每一行都要多加縮排或 >，故意做很深的信會讓 Markdown 變成原信的上百倍
@@ -149,7 +155,7 @@ internal static partial class HtmlToMarkdown
                     AddBreak();
                     break;
                 case "img":
-                    AddText(element.Attribute("alt") ?? "");
+                    Image(element);
                     break;
                 case "a":
                     Link(element);
@@ -200,6 +206,20 @@ internal static partial class HtmlToMarkdown
         private void WalkChildren(HtmlElement element)
         {
             foreach (var child in element.Children) Walk(child);
+        }
+
+        private void Image(HtmlElement element)
+        {
+            var alt = element.Attribute("alt") ?? "";
+            if (element.Attribute("src") is not { Length: > 0 } source || imageOf(source) is not { } image)
+            {
+                AddText(alt);
+                return;
+            }
+
+            // 縮圖外面的連結連到原圖。圖片自己就可以按，連結裡其他的文字照樣是連結
+            EndLink();
+            _runs.Add(new MdImage(string.IsNullOrWhiteSpace(alt) ? image.Name : Whitespace().Replace(alt, " ").Trim(), image.Address));
         }
 
         private void AddText(string text)

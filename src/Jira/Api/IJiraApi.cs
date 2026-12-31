@@ -24,6 +24,9 @@ internal interface IJiraApi : IDisposable
     /// <summary>一張單的內容、留言和異動紀錄。被刪掉、沒有權限、內容太大或 Jira 自己出錯時是 null。</summary>
     Task<Issue?> GetIssueAsync(string id, CancellationToken ct);
 
+    /// <summary>下載單上的附件。被刪掉或沒有權限時是 false。</summary>
+    Task<bool> SaveAttachmentAsync(Attachment attachment, Stream destination, CancellationToken ct);
+
     Task<IReadOnlyList<JiraProject>> GetProjectsAsync(CancellationToken ct);
 
     /// <summary>留言裡提到這個人的寫法，例如 <c>[~ming]</c>。</summary>

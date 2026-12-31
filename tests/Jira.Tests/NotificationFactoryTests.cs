@@ -16,7 +16,7 @@ public class NotificationFactoryTests
         var issue = new Issue("1", "SHOP-1", "按鈕按不下去", "SHOP", hua, hua, me, IsWatching: false, at, "", "", [comment], []);
 
         var item = NotificationFactory.Create(
-            issue, new Happening("501", hua, at, IsCreation: false, [], comment), [JiraTopic.Comments], me, _ => new Uri("https://jira.example.com/browse/SHOP-1"), logs.Add);
+            issue, new Happening("501", hua, at, IsCreation: false, [], comment), [JiraTopic.Comments], me, _ => new Uri("https://jira.example.com/browse/SHOP-1"), new Attachments(issue, new Uri("https://jira.example.com/")), logs.Add);
 
         Assert.Equal(("王小華 在 SHOP-1 留言", "按鈕按不下去\n原本的 *文字*"), (item.Title, item.Body));
         Assert.Equal(@"原本的 \*文字\*", item.Content!.Text);
@@ -34,7 +34,7 @@ public class NotificationFactoryTests
         var assigned = new Happening("1", ming, at, IsCreation: false, [new FieldChange("assignee", "", "", me.Id, me.DisplayName)], null);
 
         (string, string) LineOf(Happening what, JiraTopic topic) =>
-            PreviewSamples.LineOf(NotificationFactory.Create(issue, what, [topic], me, _ => new Uri("https://jira.example.com/browse/WEB-12"), _ => { }));
+            PreviewSamples.LineOf(NotificationFactory.Create(issue, what, [topic], me, _ => new Uri("https://jira.example.com/browse/WEB-12"), new Attachments(issue, new Uri("https://jira.example.com/")), _ => { }));
 
         Assert.Equal([LineOf(assigned, JiraTopic.Assigned), LineOf(new Happening("501", hua, at, IsCreation: false, [], comment), JiraTopic.Comments)], PreviewSamples.Of("Jira"));
     }
