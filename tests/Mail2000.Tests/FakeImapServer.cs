@@ -104,6 +104,9 @@ internal sealed class FakeFolder(string name, string[] attributes)
     // 沒設定時是最大的 UID + 1
     public uint? UidNext { get; set; }
 
+    // 主機不給複製進來
+    public bool CopyRefused { get; set; }
+
     public uint EffectiveUidNext => UidNext ?? (Mails.Count == 0 ? 1 : Mails.Max(m => m.Uid) + 1);
 
     public FakeFolder Add(params FakeMail[] mails)
@@ -132,6 +135,7 @@ internal sealed class FakeImapServer : IDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly List<FakeFolder> _folders = [];
     private FakeFolder? _selected;
+    private bool _isWritable;
 
     public FakeImapServer()
     {
@@ -155,6 +159,9 @@ internal sealed class FakeImapServer : IDisposable
     // 收到以這串開頭的指令就直接斷線，不回應
     public string? DropOn { get; set; }
 
+    // 做完以這串開頭的指令才斷線，插件收不到結果。只斷一次，之後連得上
+    public string? DropAfter { get; set; }
+
     // 真的主機不保證先列上層資料夾
     public bool ListsInReverse { get; set; }
 
@@ -163,6 +170,15 @@ internal sealed class FakeImapServer : IDisposable
 
     // 模擬 VPN 斷掉：連線還在，但主機不再回應
     public bool IsSilent { get; set; }
+
+    // 清掉信的時候，主機自己再放一份到這個資料夾，像網頁按了刪除
+    public FakeFolder? KeepsExpungedIn { get; set; }
+
+    // 複製出來的那封，收到時間變成複製的時間。IMAP 只說「應該」保留原本的
+    public DateTimeOffset? CopiedAt { get; set; }
+
+    // 複製時弄丟已讀記號
+    public bool CopyLosesSeen { get; set; }
 
     public int SignInAttempts => Commands.Count(c => c.StartsWith("LOGIN ") || c.StartsWith("AUTHENTICATE "));
 
@@ -217,7 +233,14 @@ internal sealed class FakeImapServer : IDisposable
                 continue;
             }
 
-            foreach (var reply in await ReplyAsync(tag, command, reader, writer))
+            var replies = await ReplyAsync(tag, command, reader, writer);
+            if (DropAfter is not null && command.StartsWith(DropAfter, StringComparison.Ordinal))
+            {
+                DropAfter = null;
+                return;
+            }
+
+            foreach (var reply in replies)
             {
                 await writer.WriteLineAsync(reply);
             }
@@ -248,6 +271,12 @@ internal sealed class FakeImapServer : IDisposable
             "UID" when words[1] == "FETCH" && _selected is { FetchRefused: true } => [$"{tag} NO fetch refused"],
             "UID" when words[1] == "FETCH" && BodySection(words) is { } section => FetchBody(tag, words, section),
             "UID" when words[1] == "FETCH" =>[.. Fetch(words), $"{tag} OK done"],
+            "UID" when words[1] == "SEARCH" => [$"* SEARCH {string.Join(' ', Search(words).Select(m => m.Uid))}".TrimEnd(), $"{tag} OK done"],
+            "UID" when words[1] == "STORE" => Store(tag, words),
+            // 主機沒有 UIDPLUS 時，MailKit 先問這幾個 UID 排第幾，再照順位複製
+            "SEARCH" when words[1] == "UID" => [$"* SEARCH {string.Join(' ', Positions(words[2]))}".TrimEnd(), $"{tag} OK done"],
+            "COPY" => Copy(tag, words),
+            "EXPUNGE" => [.. Expunge(), $"{tag} OK done"],
             "LOGOUT" => ["* BYE closing", $"{tag} OK done"],
             _ => [$"{tag} OK done"],
         };
@@ -320,6 +349,7 @@ internal sealed class FakeImapServer : IDisposable
         }
 
         _selected = folder;
+        _isWritable = words[0] == "SELECT";
         return
         [
             """* FLAGS (\Seen \Deleted)""", $"* {folder.Mails.Count} EXISTS", $"* OK [UIDVALIDITY {folder.UidValidity}] ok",
@@ -328,21 +358,107 @@ internal sealed class FakeImapServer : IDisposable
         ];
     }
 
+    // 只認得 MailKit 清信件之前會問的：標成刪除的，扣掉這幾個 UID
+    private List<FakeMail> Search(List<string> words)
+    {
+        var text = string.Join(' ', words.Skip(2));
+        var except = System.Text.RegularExpressions.Regex.Match(text, @"NOT \(?UID ([\d,:]+)");
+        return [.. (_selected?.Mails ?? []).Where(m => m.Deleted && !(except.Success && IsIn(except.Groups[1].Value, m.Uid))).OrderBy(m => m.Uid)];
+    }
+
+    private string[] Store(string tag, List<string> words)
+    {
+        if (_selected is null || !_isWritable) return [$"{tag} NO read only"];
+
+        var adds = words[3].StartsWith('+');
+        var flags = string.Join(' ', words.Skip(4));
+        for (var i = 0; i < _selected.Mails.Count; i++)
+        {
+            var mail = _selected.Mails[i];
+            if (!IsIn(words[2], mail.Uid)) continue;
+            if (flags.Contains(@"\Seen")) mail = mail with { Seen = adds };
+            if (flags.Contains(@"\Deleted")) mail = mail with { Deleted = adds };
+            _selected.Mails[i] = mail;
+        }
+
+        return [$"{tag} OK done"];
+    }
+
+    private string[] Copy(string tag, List<string> words)
+    {
+        if (Find(words[2]) is not { CopyRefused: false } target) return [$"{tag} NO not allowed"];
+
+        var mails = (_selected?.Mails ?? []).OrderBy(m => m.Uid).ToList();
+        foreach (var (low, high) in RangesOf(words[1]))
+        {
+            for (var position = low; position <= high && position <= mails.Count; position++) AddCopy(target, mails[(int)position - 1]);
+        }
+
+        return [$"{tag} OK done"];
+    }
+
+    private IEnumerable<int> Positions(string uids)
+    {
+        var mails = (_selected?.Mails ?? []).OrderBy(m => m.Uid).ToList();
+        return Enumerable.Range(1, mails.Count).Where(position => IsIn(uids, mails[position - 1].Uid));
+    }
+
+    // 用過的 UID 不能再用，所以要記下一個是多少
+    private void AddCopy(FakeFolder target, FakeMail mail)
+    {
+        var uid = target.EffectiveUidNext;
+        target.Mails.Add(mail with { Uid = uid, ReceivedAt = CopiedAt ?? mail.ReceivedAt, Seen = mail.Seen && !CopyLosesSeen });
+        target.UidNext = uid + 1;
+    }
+
+    private List<string> Expunge()
+    {
+        if (_selected is not { } folder || !_isWritable) return [];
+
+        folder.UidNext = folder.EffectiveUidNext;
+        var replies = new List<string>();
+        var mails = folder.Mails.OrderBy(m => m.Uid).ToList();
+        for (var i = 0; i < mails.Count;)
+        {
+            if (!mails[i].Deleted)
+            {
+                i++;
+                continue;
+            }
+
+            if (KeepsExpungedIn is { } trash && trash != folder) AddCopy(trash, mails[i] with { Deleted = false });
+            folder.Mails.Remove(mails[i]);
+            mails.RemoveAt(i);
+            replies.Add($"* {i + 1} EXPUNGE");
+        }
+
+        return replies;
+    }
+
+    private bool IsIn(string set, uint uid) => RangesOf(set).Any(r => uid >= r.Low && uid <= r.High);
+
+    private List<(uint Low, uint High)> RangesOf(string set)
+    {
+        var maxUid = _selected is { Mails.Count: > 0 } folder ? folder.Mails.Max(m => m.Uid) : 0;
+        return
+        [
+            .. set.Split(',').Select(part =>
+            {
+                var ends = part.Split(':').Select(e => e == "*" ? maxUid : uint.Parse(e)).ToArray();
+                return (Low: ends.Min(), High: ends.Max());
+            }),
+        ];
+    }
+
     // 和真的主機一樣：「N:*」的範圍包含最後一封信，就算它的 UID 比 N 小
     private IEnumerable<string> Fetch(List<string> words)
     {
         var mails = _selected?.Mails.OrderBy(m => m.Uid).ToList() ?? [];
-        var maxUid = mails.Count == 0 ? 0 : mails[^1].Uid;
-        var ranges = words[2].Split(',').Select(part =>
-        {
-            var ends = part.Split(':').Select(e => e == "*" ? maxUid : uint.Parse(e)).ToArray();
-            return (Low: ends.Min(), High: ends.Max());
-        }).ToList();
 
         for (var index = 0; index < mails.Count; index++)
         {
             var mail = mails[index];
-            if (ranges.Any(r => mail.Uid >= r.Low && mail.Uid <= r.High))
+            if (IsIn(words[2], mail.Uid))
             {
                 yield return $"* {index + 1} FETCH ({FetchItems(mail, words[3])})";
             }
