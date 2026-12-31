@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
 using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail2000.Rules;
 using DeskNotifier.PluginSdk;
 using MailKit.Security;
 
@@ -166,6 +167,105 @@ public sealed class ImapMailServerTests : IDisposable
         Assert.Contains(@"UID STORE 6 -FLAGS.SILENT (\Seen)", commands);
         Assert.Equal(2, commands.Count(c => c.StartsWith("UID STORE ", StringComparison.Ordinal)));
         Assert.True(commands.FindLastIndex(c => c.StartsWith("EXAMINE ", StringComparison.Ordinal)) > commands.FindLastIndex(c => c.StartsWith("SELECT ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Identify_GivesTheHashOfEachLiveMail()
+    {
+        _server.AddFolder("INBOX").Add(new FakeMail(5, MessageId: "a@example.com"), new FakeMail(6, MessageId: "b@example.com", Deleted: true), new FakeMail(7), new FakeMail(8, MessageId: "c@example.com"));
+        var client = await SignedInAsync();
+
+        var found = await client.IdentifyAsync("INBOX", 1, [5, 6, 7, 99], Ct);
+        Assert.Equal([(5u, MailRules.HashMessageId("a@example.com")), (7u, null)], found!.OrderBy(p => p.Key).Select(p => (p.Key, p.Value)));
+
+        // 從某個位置之後的，找剛複製過來的用
+        found = await client.IdentifySinceAsync("INBOX", new FolderPosition(1, 7), Ct);
+        Assert.Equal([(7u, null), (8u, MailRules.HashMessageId("c@example.com"))], found!.OrderBy(p => p.Key).Select(p => (p.Key, p.Value)));
+        Assert.Empty((await client.IdentifySinceAsync("INBOX", new FolderPosition(1, 9), Ct))!);
+
+        Assert.Null(await client.IdentifyAsync("INBOX", 2, [5], Ct));
+        Assert.Null(await client.IdentifySinceAsync("INBOX", new FolderPosition(2, 7), Ct));
+        Assert.Null(await client.IdentifyAsync("沒有這個", 1, [5], Ct));
+        Assert.DoesNotContain(_server.Commands, c => c.StartsWith("SELECT ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CopyThenDelete_MovesOnlyThoseMails()
+    {
+        var project = _server.AddFolder("專案").Add(new FakeMail(3, MessageId: "a@example.com", Seen: true), new FakeMail(5, MessageId: "b@example.com"), new FakeMail(9, MessageId: "c@example.com"));
+        var trash = _server.AddFolder("回收筒", @"\Trash").Add(new FakeMail(20, MessageId: "old@example.com"));
+        var client = await SignedInAsync();
+
+        Assert.True(await client.CopyAsync("專案", 1, [3, 9], "回收筒", Ct));
+        Assert.Equal([(20u, "old@example.com", false), (21u, "a@example.com", true), (22u, "c@example.com", false)], trash.Mails.Select(m => (m.Uid, m.MessageId!, m.Seen)));
+        Assert.Equal(3, project.Mails.Count);
+
+        Assert.True(await client.DeleteAsync("專案", 1, [3, 9], _ => Assert.Fail("沒有別的信標成刪除"), Ct));
+        Assert.Equal([5u], project.Mails.Select(m => m.Uid));
+        Assert.Equal(3, trash.Mails.Count);
+
+        // 之後讀信又回到唯讀
+        await client.GetStatesAsync("專案", [5], Ct);
+        Assert.StartsWith("EXAMINE ", _server.Commands.Last(c => c.StartsWith("EXAMINE ", StringComparison.Ordinal) || c.StartsWith("SELECT ", StringComparison.Ordinal)), StringComparison.Ordinal);
+    }
+
+    // 主機只會把整個資料夾標成刪除的都清掉，使用者自己標的不能跟著不見
+    [Fact]
+    public async Task Delete_KeepsOtherMailsMarkedDeleted_AndSaysWhichBeforeTouchingThem()
+    {
+        var inbox = _server.AddFolder("INBOX").Add(new FakeMail(1, Deleted: true), new FakeMail(2), new FakeMail(3, Deleted: true), new FakeMail(4));
+        var client = await SignedInAsync();
+        IReadOnlyList<uint>? told = null;
+
+        Assert.True(await client.DeleteAsync("INBOX", 1, [2], uids =>
+        {
+            told = uids;
+            Assert.Equal([true, false, true, false], inbox.Mails.Select(m => m.Deleted));
+        }, Ct));
+
+        Assert.Equal([1u, 3u], told!);
+        Assert.Equal([(1u, true), (3u, true), (4u, false)], inbox.Mails.Select(m => (m.Uid, m.Deleted)));
+    }
+
+    [Fact]
+    public async Task Delete_CutOffWhileClearing_CanPutTheMarksBack()
+    {
+        var inbox = _server.AddFolder("INBOX").Add(new FakeMail(1, Deleted: true), new FakeMail(2));
+        var client = await SignedInAsync();
+        _server.DropAfter = "EXPUNGE";
+        IReadOnlyList<uint> told = [];
+
+        await Assert.ThrowsAnyAsync<Exception>(() => client.DeleteAsync("INBOX", 1, [2], uids => told = uids, Ct));
+        Assert.Equal([(1u, false)], inbox.Mails.Select(m => (m.Uid, m.Deleted)));
+
+        var again = await SignedInAsync();
+        await again.MarkDeletedAsync("INBOX", 1, told, Ct);
+        Assert.Equal([(1u, true)], inbox.Mails.Select(m => (m.Uid, m.Deleted)));
+
+        // 重建過的資料夾，編號是別的信
+        inbox.UidValidity = 2;
+        inbox.Mails[0] = inbox.Mails[0] with { Deleted = false };
+        await again.MarkDeletedAsync("INBOX", 1, told, Ct);
+        Assert.False(inbox.Mails[0].Deleted);
+    }
+
+    [Fact]
+    public async Task CopyAndDelete_RefusedOrRebuilt_ChangeNothing()
+    {
+        var inbox = _server.AddFolder("INBOX").Add(new FakeMail(1));
+        var trash = _server.AddFolder("回收筒");
+        var client = await SignedInAsync();
+
+        Assert.False(await client.CopyAsync("INBOX", 2, [1], "回收筒", Ct));
+        Assert.False(await client.CopyAsync("INBOX", 1, [1], "沒有這個", Ct));
+        Assert.False(await client.CopyAsync("沒有這個", 1, [1], "回收筒", Ct));
+        trash.CopyRefused = true;
+        Assert.False(await client.CopyAsync("INBOX", 1, [1], "回收筒", Ct));
+        Assert.False(await client.DeleteAsync("INBOX", 2, [1], _ => { }, Ct));
+        Assert.False(await client.DeleteAsync("沒有這個", 1, [1], _ => { }, Ct));
+
+        Assert.Equal([(1u, false)], inbox.Mails.Select(m => (m.Uid, m.Deleted)));
+        Assert.Empty(trash.Mails);
     }
 
     // 公司公告信的主旨直接放 big5 的 byte，沒有用 =?big5?B?...?= 標明。MailKit 會當成 iso-8859-1，變成「¡iMIS¤½§i¡j」

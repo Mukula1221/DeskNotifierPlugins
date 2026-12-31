@@ -29,10 +29,22 @@ public sealed class FolderSelectionTests
     [Fact]
     public void SystemFolders_AreFoundByName_WhenThereIsNoSpecialUse()
     {
-        var names = new[] { "資源回收筒", "垃圾郵件", "寄件備份", "草稿夾", "TRASH", "sent items", "Deleted Items", "Junk", "Spam", "Sent", "Drafts" };
+        var names = new[] { "資源回收筒", "回收筒", "垃圾郵件", "廣告信匣", "寄件備份", "寄件備份匣", "草稿夾", "草稿匣", "TRASH", "sent items", "Deleted Items", "Junk", "Spam", "Sent", "Drafts" };
         var all = new List<MailFolder> { Inbox(), F("mine", "mine", null) };
         all.AddRange(names.Select(n => F(n, n, null)));
         Assert.Equal(["INBOX", "mine"], WatchedNames(all));
+    }
+
+    // 真的主機叫「回收筒」，網頁上寫「資源回收筒」
+    [Fact]
+    public void Trash_IsTheMarkedOne_ThenTheOneWithTheName()
+    {
+        Assert.Equal("b", FolderSelection.Trash([Inbox(), F("資源回收筒", "資源回收筒", null), F("b", "b", null, FolderRole.Trash)])?.FullName);
+        Assert.Equal("回收筒", FolderSelection.Trash([Inbox(), F("Trash", "Trash", null), F("回收筒", "回收筒", null)])?.FullName);
+        Assert.Equal("INBOX.Trash", FolderSelection.Trash([Inbox(), F("INBOX.Trash", "Trash", "INBOX")])?.FullName);
+
+        // 使用者自己建的「專案/Trash」不是，打不開的也不能用
+        Assert.Null(FolderSelection.Trash([Inbox(), F("專案", "專案", null), F("專案/Trash", "Trash", "專案"), F("c", "c", null, FolderRole.Trash, canOpen: false)]));
     }
 
     [Fact]

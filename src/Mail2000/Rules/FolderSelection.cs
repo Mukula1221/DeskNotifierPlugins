@@ -7,9 +7,13 @@ internal static class FolderSelection
 {
     private static readonly HashSet<string> SystemNames = new(StringComparer.OrdinalIgnoreCase)
     {
+        // 網頁上的名稱，和 IMAP 裡的名稱（真的主機上看到的）
         "資源回收筒", "垃圾郵件", "寄件備份", "草稿夾",
+        "回收筒", "廣告信匣", "寄件備份匣", "草稿匣",
         "Trash", "Deleted Items", "Junk", "Spam", "Sent", "Sent Items", "Drafts",
     };
+
+    private static readonly string[] TrashNames = ["資源回收筒", "回收筒", "Trash", "Deleted Items"];
 
     public static IReadOnlyList<MailFolder> Watched(IReadOnlyList<MailFolder> all, IReadOnlyCollection<string> skipped)
     {
@@ -28,6 +32,15 @@ internal static class FolderSelection
             result.Add(folder);
         }
         return result;
+    }
+
+    /// <summary>信要移過去的資源回收筒：先看主機標出來的，沒有的話找最上層叫這幾個名稱的。都沒有是 null。</summary>
+    public static MailFolder? Trash(IReadOnlyList<MailFolder> all)
+    {
+        var tree = new Tree(all);
+        return all.FirstOrDefault(f => f.Role == FolderRole.Trash && f.CanOpen)
+            ?? TrashNames.Select(name => all.FirstOrDefault(f => f.CanOpen && f.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && tree.IsTop(f)))
+                .FirstOrDefault(f => f is not null);
     }
 
     public static IReadOnlyList<FieldChoice> Choices(IReadOnlyList<MailFolder> all)
@@ -100,10 +113,10 @@ internal static class FolderSelection
         private bool IsSystemSelf(MailFolder f)
         {
             if (f.Role is FolderRole.Trash or FolderRole.Junk or FolderRole.Sent or FolderRole.Drafts) return true;
-            if (f.Role == FolderRole.Inbox || !SystemNames.Contains(f.Name)) return false;
-            // 主機有 INBOX. 前綴時，INBOX.Trash 的上層是收件夾，也算最上層
-            var parent = ParentOf(f);
-            return parent is null || parent.Role == FolderRole.Inbox;
+            return f.Role != FolderRole.Inbox && SystemNames.Contains(f.Name) && IsTop(f);
         }
+
+        // 主機有 INBOX. 前綴時，INBOX.Trash 的上層是收件夾，也算最上層
+        public bool IsTop(MailFolder f) => ParentOf(f) is null or { Role: FolderRole.Inbox };
     }
 }

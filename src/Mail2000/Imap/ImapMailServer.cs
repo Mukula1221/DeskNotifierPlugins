@@ -1,7 +1,9 @@
 using System.Net.Security;
 using System.Text;
+using DeskNotifier.Plugins.Mail2000.Rules;
 using MailKit;
 using MailKit.Net.Imap;
+using MailKit.Search;
 using MailKit.Security;
 using MimeKit;
 using MimeKit.IO.Filters;
@@ -338,7 +340,84 @@ internal sealed class ImapMailServer : IMailServer
         }
     }
 
-    public async Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct)
+    public Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct) =>
+        ChangeAsync(folder, uidValidity, target => FlagAsync(target, uids, seen ? StoreAction.Add : StoreAction.Remove, MessageFlags.Seen, ct), ct);
+
+    public async Task<IReadOnlyDictionary<uint, string?>?> IdentifyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, CancellationToken ct) =>
+        uids.Count == 0 ? new Dictionary<uint, string?>() : await IdentifyAsync(folder, uidValidity, IdsOf(uids), 0, ct);
+
+    // 沒有更新的信時，IMAP 的「UID N:*」仍然會回傳最後一封舊信，要丟掉
+    public Task<IReadOnlyDictionary<uint, string?>?> IdentifySinceAsync(string folder, FolderPosition since, CancellationToken ct) =>
+        IdentifyAsync(folder, since.UidValidity, new UniqueIdRange(new UniqueId(since.UidNext), UniqueId.MaxValue), since.UidNext, ct);
+
+    private async Task<IReadOnlyDictionary<uint, string?>?> IdentifyAsync(string folder, uint uidValidity, IList<UniqueId> uids, uint fromUid, CancellationToken ct)
+    {
+        try
+        {
+            var target = await OpenReadOnlyAsync(folder, ct);
+            if (target.UidValidity != uidValidity) return null;
+
+            var summaries = await target.FetchAsync(uids, MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.Flags, ct);
+            return summaries.Where(s => s.UniqueId.Id >= fromUid && !ToState(s).IsDeleted)
+                .ToDictionary(s => s.UniqueId.Id, s => MailRules.HashMessageId(s.Envelope?.MessageId));
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> CopyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, CancellationToken ct)
+    {
+        try
+        {
+            var destination = await _client.GetFolderAsync(target, ct);
+            var source = await OpenReadOnlyAsync(folder, ct);
+            if (source.UidValidity != uidValidity) return false;
+
+            await source.CopyToAsync(IdsOf(uids), new CopyRequest(destination), ct);
+            return true;
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> DeleteAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, Action<IReadOnlyList<uint>> beforeClearing, CancellationToken ct)
+    {
+        try
+        {
+            return await ChangeAsync(folder, uidValidity, async target =>
+            {
+                if (!_client.Capabilities.Contains(ImapCapability.UidPlus))
+                {
+                    var others = (await target.SearchAsync(SearchQuery.Deleted, ct)).Select(uid => uid.Id).Except(uids).ToList();
+                    if (others.Count > 0) beforeClearing(others);
+                }
+
+                await FlagAsync(target, uids, StoreAction.Add, MessageFlags.Deleted, ct);
+
+                // 主機沒有 UIDPLUS 時，MailKit 會先拿掉別的信的刪除記號，清完再放回去
+                await target.ExpungeAsync(IdsOf(uids), ct);
+            }, ct);
+        }
+        catch (ImapCommandException)
+        {
+            return false;
+        }
+    }
+
+    public Task MarkDeletedAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, CancellationToken ct) =>
+        ChangeAsync(folder, uidValidity, target => FlagAsync(target, uids, StoreAction.Add, MessageFlags.Deleted, ct), ct);
+
+    private static List<UniqueId> IdsOf(IEnumerable<uint> uids) => [.. uids.Distinct().Order().Select(uid => new UniqueId(uid))];
+
+    private static Task FlagAsync(IMailFolder folder, IReadOnlyCollection<uint> uids, StoreAction action, MessageFlags flag, CancellationToken ct) =>
+        folder.StoreAsync(IdsOf(uids), new StoreFlagsRequest(action, flag) { Silent = true }, ct);
+
+    // 用可寫入的方式打開資料夾，做一件事。打不開或重建過時不做，回傳 false
+    private async Task<bool> ChangeAsync(string folder, uint uidValidity, Func<IMailFolder, Task> change, CancellationToken ct)
     {
         IMailFolder target;
         try
@@ -356,8 +435,7 @@ internal sealed class ImapMailServer : IMailServer
         {
             if (target.UidValidity != uidValidity) return false;
 
-            var request = new StoreFlagsRequest(seen ? StoreAction.Add : StoreAction.Remove, MessageFlags.Seen) { Silent = true };
-            await target.StoreAsync([.. uids.Select(uid => new UniqueId(uid))], request, ct);
+            await change(target);
             return true;
         }
         finally

@@ -1,4 +1,5 @@
 using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail2000.Rules;
 
 namespace DeskNotifier.Plugins.Mail2000.Tests;
 
@@ -129,6 +130,48 @@ internal sealed class FakeMailbox
         }
     }
 
+    /// <summary>這個資料夾裡還在的信，用 Message-ID 看，標成刪除的不算。</summary>
+    public IReadOnlyList<string> MailsIn(string folder)
+    {
+        lock (_gate) return [.. Find(folder)!.Mails.Where(m => !m.IsDeleted).Select(m => m.MessageId!)];
+    }
+
+    /// <summary>主機說複製好了，其實什麼都沒做。</summary>
+    public bool PretendsToCopy { get; set; }
+
+    internal IReadOnlyDictionary<uint, string?>? Identify(string folder, uint uidValidity, Func<uint, bool> isWanted)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { CanOpen: true, IsBroken: false } target || target.Validity != uidValidity) return null;
+            return target.Mails.Where(m => !m.IsDeleted && isWanted(m.Uid)).ToDictionary(m => m.Uid, m => MailRules.HashMessageId(m.MessageId));
+        }
+    }
+
+    internal bool Copy(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { CanOpen: true, IsBroken: false } from || from.Validity != uidValidity || Find(target) is not { CanOpen: true, IsBroken: false } to) return false;
+            if (PretendsToCopy) return true;
+            foreach (var mail in from.Mails.Where(m => uids.Contains(m.Uid)).OrderBy(m => m.Uid).ToList()) to.Mails.Add(mail with { Uid = to.UidNext++ });
+            return true;
+        }
+    }
+
+    // 和沒有 UIDPLUS 的主機一樣：別的信的刪除記號先拿掉，清完再放回去
+    internal bool Delete(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, Action<IReadOnlyList<uint>> beforeClearing)
+    {
+        lock (_gate)
+        {
+            if (Find(folder) is not { CanOpen: true, IsBroken: false } target || target.Validity != uidValidity) return false;
+            var others = target.Mails.Where(m => m.IsDeleted && !uids.Contains(m.Uid)).Select(m => m.Uid).ToList();
+            if (others.Count > 0) beforeClearing(others);
+            target.Mails.RemoveAll(m => uids.Contains(m.Uid));
+            return true;
+        }
+    }
+
     public void SetFlags(string folder, uint uid, bool isSeen = false, bool isDeleted = false)
     {
         lock (_gate)
@@ -238,6 +281,9 @@ internal sealed class FakeMailbox
 internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailServer
 {
     private readonly Dictionary<string, Exception> _failures = [];
+    private readonly HashSet<string> _dropsAfter = [];
+    private readonly HashSet<string> _dropsBefore = [];
+    private bool _isDropped;
 
     public int Number { get; } = number;
 
@@ -296,6 +342,59 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
         return mailbox.SetSeen(folder, uidValidity, uids, seen);
     }
 
+    public async Task<IReadOnlyDictionary<uint, string?>?> IdentifyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        await EnterAsync("Identify", $"{folder} {string.Join(",", uids)}", ct);
+        return Leave("Identify", mailbox.Identify(folder, uidValidity, uids.Contains));
+    }
+
+    public async Task<IReadOnlyDictionary<uint, string?>?> IdentifySinceAsync(string folder, FolderPosition since, CancellationToken ct)
+    {
+        await EnterAsync("IdentifySince", $"{folder} {since.UidNext}", ct);
+        return Leave("IdentifySince", mailbox.Identify(folder, since.UidValidity, uid => uid >= since.UidNext));
+    }
+
+    public async Task<bool> CopyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, CancellationToken ct)
+    {
+        await EnterAsync("Copy", $"{folder} {string.Join(",", uids)} {target}", ct);
+        return Leave("Copy", mailbox.Copy(folder, uidValidity, uids, target));
+    }
+
+    public async Task<bool> DeleteAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, Action<IReadOnlyList<uint>> beforeClearing, CancellationToken ct)
+    {
+        await EnterAsync("Delete", $"{folder} {string.Join(",", uids)}", ct);
+        return Leave("Delete", mailbox.Delete(folder, uidValidity, uids, beforeClearing));
+    }
+
+    public async Task MarkDeletedAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, CancellationToken ct)
+    {
+        await EnterAsync("MarkDeleted", $"{folder} {string.Join(",", uids)}", ct);
+        foreach (var uid in uids) mailbox.SetFlags(folder, uid, isDeleted: true);
+    }
+
+    /// <summary>之後第一次呼叫 <paramref name="method"/> 時，主機做完才斷線，呼叫的人收不到結果。這條連線之後都不能用。</summary>
+    public void DropAfter(string method)
+    {
+        lock (_failures) _dropsAfter.Add(method);
+    }
+
+    /// <summary>之後第一次呼叫 <paramref name="method"/> 時斷線，主機沒有收到。這條連線之後都不能用。</summary>
+    public void DropBefore(string method)
+    {
+        lock (_failures) _dropsBefore.Add(method);
+    }
+
+    private T Leave<T>(string method, T result)
+    {
+        lock (_failures)
+        {
+            if (!_dropsAfter.Contains(method)) return result;
+            _isDropped = true;
+        }
+
+        throw new IOException("斷線了");
+    }
+
     public Task SignOutAsync(CancellationToken ct)
     {
         mailbox.Record(Number, "SignOut");
@@ -317,7 +416,13 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
         ct.ThrowIfCancellationRequested();
 
         Exception? error;
-        lock (_failures) _failures.TryGetValue(method, out error);
+        lock (_failures)
+        {
+            if (_dropsBefore.Contains(method)) _isDropped = true;
+            if (_isDropped) throw new IOException("斷線了");
+            _failures.TryGetValue(method, out error);
+        }
+
         if (error is not null) throw error;
     }
 }

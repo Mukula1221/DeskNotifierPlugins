@@ -1,6 +1,9 @@
 namespace DeskNotifier.Plugins.Mail2000.Imap;
 
-/// <summary>信箱主機的唯讀介面：只讀資料夾、信件的摘要和要跳通知的那幾封的內文開頭，不改信箱。</summary>
+/// <summary>
+/// 信箱主機的動作。讀信一律用唯讀，只有 <see cref="SetSeenAsync"/>、<see cref="CopyAsync"/>、<see cref="DeleteAsync"/> 和
+/// <see cref="MarkDeletedAsync"/> 會改信箱，要使用者打開對應的開關才會用到。
+/// </summary>
 internal interface IMailServer : IDisposable
 {
     Task SignInAsync(string host, string account, string password, CancellationToken ct);
@@ -23,6 +26,23 @@ internal interface IMailServer : IDisposable
 
     // 加上或拿掉已讀記號。資料夾打不開，或 UIDVALIDITY 和 uidValidity 不一樣（重建過）時不改，回傳 false
     Task<bool> SetSeenAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, bool seen, CancellationToken ct);
+
+    // 還在、沒有刪除記號的信：UID 對 Message-ID 的雜湊，沒有 Message-ID 是 null。資料夾打不開或重建過時回傳 null
+    Task<IReadOnlyDictionary<uint, string?>?> IdentifyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, CancellationToken ct);
+
+    // 和 IdentifyAsync 一樣，看 since 之後才放進來的每一封。用來找剛複製過去的
+    Task<IReadOnlyDictionary<uint, string?>?> IdentifySinceAsync(string folder, FolderPosition since, CancellationToken ct);
+
+    // 複製到 target，原本的不動。資料夾打不開、重建過或主機拒絕時回傳 false
+    // 回傳 true 只代表主機沒有拒絕：主機沒有 UIDPLUS 時，MailKit 找不到信也會回報成功。要用 IdentifySinceAsync 確認真的複製了
+    Task<bool> CopyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, CancellationToken ct);
+
+    // 永久刪掉這幾封，呼叫之前一定要確認別的地方有同一封。資料夾打不開、重建過或主機拒絕時回傳 false
+    // 主機沒有 UIDPLUS 時，要先拿掉別的信的刪除記號，清完再放回去。拿掉之前先用 beforeClearing 說是哪幾封，中間斷線才放得回去
+    Task<bool> DeleteAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, Action<IReadOnlyList<uint>> beforeClearing, CancellationToken ct);
+
+    // 把刪除記號放回去。資料夾打不開或重建過時不做
+    Task MarkDeletedAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, CancellationToken ct);
 
     // 送 LOGOUT 再關連線，最多等 5 秒，失敗不丟例外。只有「載入清單」用；Session 的連線不登出，直接 Dispose
     Task SignOutAsync(CancellationToken ct);
