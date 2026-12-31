@@ -25,7 +25,19 @@ internal sealed record Post(
     bool FromWebhook, bool ForceNotification, string AddedUserId, IReadOnlyList<PostAttachment> Attachments, IReadOnlyList<PostFile> Files);
 
 /// <param name="Size">bytes，主機沒給時是 null。</param>
-internal sealed record PostFile(string Name, long? Size);
+internal sealed record PostFile(string Name, long? Size)
+{
+    public string Id { get; init; } = "";
+
+    /// <summary>例如 <c>image/png</c>，主機沒給時是空字串。</summary>
+    public string MimeType { get; init; } = "";
+
+    /// <summary>閱讀畫面顯示得出來的圖片。</summary>
+    public bool IsImage => Id.Length > 0 && MimeType is "image/png" or "image/jpeg" or "image/gif" or "image/webp";
+
+    /// <summary>可以在閱讀畫面播放的影片。</summary>
+    public bool IsVideo => Id.Length > 0 && MimeType is "video/mp4" or "video/webm" or "video/quicktime" or "video/x-m4v";
+}
 
 /// <param name="Fields">附件的 fields。value 不是字串的欄位不在裡面。</param>
 internal sealed record PostAttachment(string Fallback, string Pretext, string Text, IReadOnlyList<AttachmentField> Fields)

@@ -320,6 +320,10 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         return ParsePost(doc.RootElement);
     }
 
+    public Task<bool> SaveFileAsync(string fileId, Stream destination, CancellationToken ct) => Downloads.SaveAsync(
+        http, new Uri(Server, $"api/v4/files/{Uri.EscapeDataString(fileId)}"),
+        request => request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token), destination, ct);
+
     public async Task<ChannelMember?> GetMyChannelMemberAsync(string channelId, CancellationToken ct)
     {
         var reply = await SendAsync(HttpMethod.Get, $"api/v4/channels/{Uri.EscapeDataString(channelId)}/members/me", null, authorized: true, ct);
@@ -457,7 +461,10 @@ internal sealed class MattermostApi(HttpClient http, Uri server) : IMattermostAp
         {
             if (file.ValueKind != JsonValueKind.Object) continue;
             var hasSize = file.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out _);
-            result.Add(new PostFile(Str(file, "name"), hasSize ? size.GetInt64() : null));
+            result.Add(new PostFile(Str(file, "name"), hasSize ? size.GetInt64() : null)
+            {
+                Id = Str(file, "id"), MimeType = Str(file, "mime_type"),
+            });
         }
         return result;
     }

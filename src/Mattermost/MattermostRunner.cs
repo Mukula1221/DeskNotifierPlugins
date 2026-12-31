@@ -505,7 +505,7 @@ internal sealed class MattermostRunner(IMattermostApi api, IEventStream events, 
         var openUri = OpenUri(channel, post.Id);
         try
         {
-            return NotificationFactory.Create(post, channel, category, sender, openUri, isCatchUp);
+            return NotificationFactory.Create(post, channel, category, sender, openUri, isCatchUp, file => new Uri(api.Server, $"api/v4/files/{Uri.EscapeDataString(file.Id)}"));
         }
         catch (Exception ex)
         {

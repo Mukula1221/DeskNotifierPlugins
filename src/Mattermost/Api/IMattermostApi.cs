@@ -44,6 +44,9 @@ internal interface IMattermostApi : IDisposable
     /// <summary>一則訊息。找不到（被刪掉）或沒有權限時回傳 null。</summary>
     Task<Post?> GetPostAsync(string postId, CancellationToken ct);
 
+    /// <summary>下載訊息帶的檔案。被刪掉或沒有權限時是 false。</summary>
+    Task<bool> SaveFileAsync(string fileId, Stream destination, CancellationToken ct);
+
     /// <summary>自己在這個頻道的成員資料，要看 LastViewedAt。不在頻道裡時回傳 null。</summary>
     Task<ChannelMember?> GetMyChannelMemberAsync(string channelId, CancellationToken ct);
 

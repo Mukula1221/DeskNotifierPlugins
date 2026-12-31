@@ -9,6 +9,16 @@ namespace DeskNotifier.Plugins.Mattermost.Tests;
 
 public class MattermostPluginTests
 {
+    // 登入時 Mattermost 會給 cookie。留著的話，檔案轉到同網域的另一台主機時會跟著送過去
+    [Fact]
+    public void Connection_DoesNotFollowRedirects_OrKeepCookies()
+    {
+        using var handler = MattermostPlugin.CreateHandler();
+
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseCookies);
+    }
+
     [Fact] public void Description_PassesContractChecks() => PluginContractChecks.CheckDescription(new MattermostPlugin());
 
     [Fact] public void Fields_AreTheAgreedKeysInOrder() =>
@@ -32,7 +42,7 @@ public class MattermostPluginTests
     }
 
     // 已讀同步要主程式 0.16.0
-    [Fact] public void Info_NeedsHost0160() => Assert.Equal(new Version(0, 16, 0), new MattermostPlugin().Info.MinimumHostVersion);
+    [Fact] public void Info_NeedsHost190() => Assert.Equal(new Version(1, 9, 0), new MattermostPlugin().Info.MinimumHostVersion);
 
     // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，所以要確認 .csproj 真的有寫，不能只比版本號
     [Fact] public void Info_VersionIsTheOneInTheProjectFile()

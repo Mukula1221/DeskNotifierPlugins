@@ -131,6 +131,9 @@ internal sealed class FakeMattermostApi : IMattermostApi
     public Task<int> GetChannelMemberCountAsync(string channelId, CancellationToken ct) =>
         Authorized($"GetMemberCount {channelId}", ct, () => MemberCounts.GetValueOrDefault(channelId, 10));
 
+    public Task<bool> SaveFileAsync(string fileId, Stream destination, CancellationToken ct) =>
+        Authorized($"SaveFile {fileId}", ct, () => true);
+
     public Task<Post?> GetPostAsync(string postId, CancellationToken ct) =>
         Authorized($"GetPost {postId}", ct, () => Posts.FirstOrDefault(p => p.Id == postId));
 

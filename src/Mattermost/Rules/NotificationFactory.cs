@@ -14,6 +14,9 @@ internal static class NotificationFactory
     // 整合程式一則訊息可以帶很多張卡片，太多張閱讀畫面也看不完
     private const int MaxCards = 20;
 
+    // 主程式一則最多顯示幾個，後面的列在附件，才看得到檔名
+    private const int MaxMedia = 10;
+
     private const string NoText = "傳了一則訊息";
 
     private static readonly NotificationKind DirectKind = new("則", "私訊");
@@ -21,8 +24,10 @@ internal static class NotificationFactory
     private static readonly NotificationKind ThreadReplyKind = new("則", "討論串回覆");
     private static readonly NotificationKind WatchedChannelKind = new("則", "頻道訊息");
 
-    public static NotificationItem Create(Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp) =>
-        WithoutContent(post, channel, category, senderName, openUri, isCatchUp) with { Body = BodyOf(post), Content = ContentOf(post) };
+    /// <param name="addressOf">訊息帶的圖片和影片的網址。null 是不顯示，和其他檔案一樣列在附件。</param>
+    public static NotificationItem Create(
+        Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp, Func<PostFile, Uri>? addressOf = null) =>
+        WithoutContent(post, channel, category, senderName, openUri, isCatchUp) with { Body = BodyOf(post), Content = ContentOf(post, addressOf) };
 
     /// <summary>只有標題、時間和網址，內文寫「傳了一則訊息」。訊息的內容轉換不了時用。</summary>
     public static NotificationItem WithoutContent(Post post, Channel channel, MessageCategory category, string senderName, Uri openUri, bool isCatchUp)
@@ -43,8 +48,8 @@ internal static class NotificationFactory
         };
     }
 
-    /// <summary>閱讀畫面看的整篇：訊息、卡片和檔案名稱。都沒有的話是 null，閱讀畫面顯示預覽那一行。</summary>
-    internal static MessageContent? ContentOf(Post post)
+    /// <summary>閱讀畫面看的整篇：訊息、卡片、圖片、影片和其他檔案。都沒有的話是 null，閱讀畫面顯示預覽那一行。</summary>
+    private static MessageContent? ContentOf(Post post, Func<PostFile, Uri>? addressOf)
     {
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(post.Message)) parts.Add(post.Message);
@@ -59,10 +64,16 @@ internal static class NotificationFactory
             if (lines.Count > 0) parts.Add(string.Join("\n\n", lines));
         }
 
+        // 和網頁版一樣放在文字下面
+        var shown = addressOf is null ? [] : post.Files.Where(f => f.IsImage || f.IsVideo).Take(MaxMedia).ToList();
+        parts.AddRange(shown.Select(f => $"![{TextTools.EscapeMarkdown(f.Name)}]({addressOf!(f).AbsoluteUri})"));
+
         if (parts.Count == 0 && post.Files.Count == 0) return null;
         return new MessageContent(string.Join("\n\n", parts), ContentFormat.Markdown)
         {
-            Attachments = [.. post.Files.Select(f => new ContentAttachment(f.Name, f.Size))],
+            // 代號就是 Mattermost 的檔案編號
+            Attachments = [.. post.Files.Except(shown).Select(f => new ContentAttachment(f.Name, f.Size) { Reference = f.Id.Length > 0 ? f.Id : null })],
+            Media = [.. shown.Select(f => new ContentMedia(addressOf!(f).AbsoluteUri, f.Id, f.Name, f.IsVideo ? ContentMediaKind.Video : ContentMediaKind.Image))],
         };
     }
 

@@ -142,6 +142,40 @@ public class NotificationFactoryTests
         Assert.Equal("傳了檔案", item.Body);
     }
 
+    // 圖片和影片放在文字下面，不再列在附件。其他檔案照舊，但是可以下載
+    [Fact] public void Content_ImagesAndVideos_AreShownBelowTheText()
+    {
+        PostFile[] files =
+        [
+            new("登入[1].png", 100) { Id = "f1", MimeType = "image/png" }, new("報表.xlsx", 2048) { Id = "f2", MimeType = "application/xlsx" },
+            new("圖.svg", 10) { Id = "f3", MimeType = "image/svg+xml" }, new("操作.mp4", 200) { Id = "f4", MimeType = "video/mp4" },
+        ];
+
+        var item = NotificationFactory.Create(PostOf("畫面如下", hasFiles: true, files: files), Room, MessageCategory.Mention, "小明", Link, false, AddressOf);
+
+        Assert.Equal("畫面如下", item.Body);
+        Assert.Equal("畫面如下\n\n![登入\\[1\\].png](https://chat.example.com/api/v4/files/f1)\n\n![操作.mp4](https://chat.example.com/api/v4/files/f4)", item.Content!.Text);
+        Assert.Equal([("報表.xlsx", "f2"), ("圖.svg", "f3")], item.Content.Attachments.Select(a => (a.Name, a.Reference!)));
+        Assert.Equal(
+            [
+                new ContentMedia("https://chat.example.com/api/v4/files/f1", "f1", "登入[1].png", ContentMediaKind.Image),
+                new ContentMedia("https://chat.example.com/api/v4/files/f4", "f4", "操作.mp4", ContentMediaKind.Video),
+            ], item.Content.Media);
+    }
+
+    // 主程式只顯示前 10 個，後面的要看得到檔名
+    [Fact] public void Content_ManyImages_TheRestAreListedAsFiles()
+    {
+        var files = Enumerable.Range(1, 12).Select(i => new PostFile($"{i}.png", 1) { Id = $"f{i}", MimeType = "image/png" }).ToList();
+
+        var content = NotificationFactory.Create(PostOf("", hasFiles: true, files: files), Room, MessageCategory.Mention, "小明", Link, false, AddressOf).Content!;
+
+        Assert.Equal(10, content.Media.Count);
+        Assert.Equal(["11.png", "12.png"], content.Attachments.Select(a => a.Name));
+    }
+
+    private static Uri AddressOf(PostFile file) => new($"https://chat.example.com/api/v4/files/{file.Id}");
+
     [Fact] public void Content_OnlyCards_HasPretextTitleTextAndFields()
     {
         var card = new PostAttachment("fb", "部署通知", "版本 1.2 已經上線", [new("環境", "測試"), new("", "沒有名稱的值")]) { Title = "部署完成" };

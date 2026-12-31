@@ -350,13 +350,28 @@ public class MattermostApiTests
     }
 
     [Fact]
+    public async Task File_IsTheOriginal_WithTheToken()
+    {
+        var handler = Mattermost();
+        handler.On("GET", "/api/v4/files/f1", _ => new(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2]) });
+        using var api = await SignedInAsync(handler);
+        using var file = new MemoryStream();
+
+        Assert.True(await api.SaveFileAsync("f1", file, CancellationToken.None));
+        Assert.False(await api.SaveFileAsync("gone", file, CancellationToken.None));
+
+        Assert.Equal([1, 2], file.ToArray());
+        Assert.All(handler.Requests.TakeLast(2), r => Assert.StartsWith("Bearer ", r.Authorization, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task PostsSince_ParsesFileNamesAndCardTitles()
     {
         var handler = Mattermost();
         handler.On("GET", "/api/v4/channels/c1/posts", """
             {"order":["a","b"],"posts":{
               "a":{"id":"a","channel_id":"c1","user_id":"u1","message":"","type":"","create_at":5,"file_ids":["f1","f2"],
-                   "metadata":{"files":[{"id":"f1","name":"報表.xlsx","size":2048},{"id":"f2","name":"照片.png"},"壞掉"]},
+                   "metadata":{"files":[{"id":"f1","name":"報表.xlsx","size":2048},{"id":"f2","name":"照片.png","mime_type":"image/png","has_preview_image":true},"壞掉"]},
                    "props":{"attachments":[{"title":"部署完成","fields":[{"title":"環境","value":"測試"}]}]}},
               "b":{"id":"b","channel_id":"c1","user_id":"u1","message":"x","type":"","create_at":6,"file_ids":["f3"]}}}
             """);
@@ -365,7 +380,7 @@ public class MattermostApiTests
         var posts = await api.GetPostsSinceAsync("c1", 0, CancellationToken.None);
 
         var a = posts.Single(p => p.Id == "a");
-        Assert.Equal([new PostFile("報表.xlsx", 2048), new PostFile("照片.png", null)], a.Files);
+        Assert.Equal([new PostFile("報表.xlsx", 2048) { Id = "f1" }, new PostFile("照片.png", null) { Id = "f2", MimeType = "image/png" }], a.Files);
         Assert.Equal("部署完成", Assert.Single(a.Attachments).Title);
 
         // 舊的主機沒有 metadata，還是知道有檔案

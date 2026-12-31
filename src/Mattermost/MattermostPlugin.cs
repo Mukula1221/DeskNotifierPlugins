@@ -18,6 +18,7 @@ public sealed class MattermostPlugin : INotifierPlugin
 
     // 也跨 RunAsync 沿用，斷線那一刻還沒同步的已讀變動，下次連上接著做
     private readonly UnsyncedReadChanges _unsynced = new();
+    private readonly FileSessions _files;
 
     /// <summary>主程式建立插件時不會給參數，所以一定要有這一個。</summary>
     public MattermostPlugin() : this(CreateHandler, new WebSocketEventStream(), TimeProvider.System)
@@ -30,12 +31,13 @@ public sealed class MattermostPlugin : INotifierPlugin
         _createHandler = createHandler;
         _events = events ?? new WebSocketEventStream();
         _time = time ?? TimeProvider.System;
+        _files = new FileSessions(_time, SignInAsync);
     }
 
     /// <inheritdoc />
     public PluginInfo Info { get; } = new(
         "mattermost", "Mattermost", "Mattermost 有人私訊你、提到你、回覆你追蹤的討論串，或在你的頻道發新訊息時跳通知。",
-        OwnVersion.Of(typeof(MattermostPlugin)), new Version(0, 16, 0), "M4 4h16v12H9l-5 4z", "#1E325C");
+        OwnVersion.Of(typeof(MattermostPlugin)), new Version(1, 9, 0), "M4 4h16v12H9l-5 4z", "#1E325C");
 
     /// <inheritdoc />
     public IReadOnlyList<SettingField> Fields { get; } =
@@ -73,14 +75,27 @@ public sealed class MattermostPlugin : INotifierPlugin
     }
 
     /// <inheritdoc />
+    public async Task<bool> LoadFileAsync(string reference, FieldValues values, Stream destination, CancellationToken ct)
+    {
+        try
+        {
+            return await _files.UseAsync(values, api => api.SaveFileAsync(reference, destination, ct), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && MattermostErrors.Describe(ex) is { } reason)
+        {
+            throw new PluginUnreachableException(reason, ex);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task RunAsync(IPluginContext context, CancellationToken ct)
     {
         using var api = await MattermostApiFactory.ConnectAsync(context.Values.Url("server"), _createHandler(), ct);
         await new MattermostRunner(api, _events, _tokens, _time, _unsynced).RunAsync(context, ct);
     }
 
-    // 不跟著轉址，不然密碼會被送到使用者沒輸入過的網址
-    private static HttpMessageHandler CreateHandler() => new HttpClientHandler { AllowAutoRedirect = false };
+    // 不跟著轉址，不然密碼會被送到使用者沒輸入過的網址。不留 cookie，登入只用 token，檔案轉到別的主機時才不會跟著送
+    internal static HttpClientHandler CreateHandler() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
 
     private static async Task<IReadOnlyList<FieldChoice>> ListChannelChoicesAsync(IMattermostApi api, CancellationToken ct)
     {
@@ -109,11 +124,25 @@ public sealed class MattermostPlugin : INotifierPlugin
         ];
     }
 
+    private async Task<IMattermostApi> SignInAsync(FieldValues values, CancellationToken ct)
+    {
+        var api = await MattermostApiFactory.ConnectAsync(values.Url("server"), _createHandler(), ct);
+        try
+        {
+            await api.SignInAsync(values.Text("account"), values.Secret("password") ?? "", ct);
+            return api;
+        }
+        catch
+        {
+            api.Dispose();
+            throw;
+        }
+    }
+
     // 只登入、做一件事、登出。不連 WebSocket，也不留 token
     private async Task<T> UseSignedInAsync<T>(FieldValues values, Func<IMattermostApi, CancellationToken, Task<T>> action, CancellationToken ct)
     {
-        using var api = await MattermostApiFactory.ConnectAsync(values.Url("server"), _createHandler(), ct);
-        await api.SignInAsync(values.Text("account"), values.Secret("password") ?? "", ct);
+        using var api = await SignInAsync(values, ct);
 
         T result;
         try
