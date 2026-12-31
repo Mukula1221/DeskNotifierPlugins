@@ -25,6 +25,53 @@ public class CheckpointTests
         Assert.Equal(original.RecentMessageIdHashes, parsed.RecentMessageIdHashes);
     }
 
+    [Fact] public void Moves_RoundTrip()
+    {
+        var mail = new TrackedMail("專案", 7, 3);
+        MailMove[] moves =
+        [
+            new(mail, new TrackedMail("回收筒", 2, 40), true) { WasUnread = true },
+            new(mail with { Uid = 4 }, mail with { Uid = 4 }, true) { Since = new FolderPosition(2, 41), Tries = 2 },
+            new(mail with { Uid = 5 }, new TrackedMail("回收筒", 2, 42), true) { Leftover = mail with { Uid = 5 } },
+        ];
+        var original = new Checkpoint(At, new Dictionary<string, FolderPosition>(), [], []) { Moves = moves, Cleared = new ClearedMarks("專案", 7, [8, 9]) { Tries = 1 } };
+
+        var parsed = Checkpoint.Parse(original.Serialize())!;
+
+        Assert.Equal(moves, parsed.Moves);
+        Assert.Equal(("專案", 7u, 1), (parsed.Cleared!.Folder, parsed.Cleared.UidValidity, parsed.Cleared.Tries));
+        Assert.Equal([8u, 9u], parsed.Cleared.Uids);
+        Assert.Equal([true, false, false], parsed.Moves.Select(m => m.IsDone));
+        Assert.Equal(new TrackedMail("回收筒", 2, 40), parsed.LocationOf(mail));
+        Assert.Equal(mail with { Uid = 99 }, parsed.LocationOf(mail with { Uid = 99 }));
+    }
+
+    // 1.2.2 以前存的
+    [Fact] public void WithoutMoves_IsStillReadable()
+    {
+        var parsed = Checkpoint.Parse("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{"INBOX":{"validity":7,"next":100}},"unread":[{"folder":"INBOX","validity":7,"uid":99}],"recent":["aa"]}""");
+
+        Assert.Equal(new TrackedMail("INBOX", 7, 99), Assert.Single(parsed!.Unread));
+        Assert.Empty(parsed.Moves);
+        Assert.Null(parsed.Cleared);
+    }
+
+    [Fact] public void KeepsOnlyTheNewestMoves_ButNeverDropsUnfinishedOnes()
+    {
+        static MailMove Done(int uid) => new(new TrackedMail("INBOX", 1, (uint)uid), new TrackedMail("回收筒", 1, (uint)uid), true);
+        var unfinished = new TrackedMail("INBOX", 1, 9999);
+        var cp = new Checkpoint(At, new Dictionary<string, FolderPosition>(), [], [])
+        {
+            Moves = [new MailMove(unfinished, unfinished, true), .. Enumerable.Range(1, 350).Select(Done)],
+        };
+
+        var parsed = Checkpoint.Parse(cp.Serialize())!;
+
+        Assert.Equal(Checkpoint.MaxMoved, parsed.Moves.Count);
+        Assert.Equal(unfinished, parsed.Moves[0].Mail);
+        Assert.Equal(350u, parsed.Moves[^1].Mail.Uid);
+    }
+
     [Theory, InlineData(null), InlineData(""), InlineData("{"), InlineData("""{"v":999}"""), InlineData("[]")]
     public void Unreadable_IsNull(string? text) => Assert.Null(Checkpoint.Parse(text));
 
@@ -41,6 +88,11 @@ public class CheckpointTests
     [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":["\ud800"]}""")]
     [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{"\ud800":{"validity":1,"next":2}},"unread":[],"recent":[]}""")]
     [InlineData("""{"v":1,"last":"\ud800","folders":{},"unread":[],"recent":[]}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":[],"moves":{}}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":[],"moves":[{}]}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":[],"moves":[1]}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":[],"cleared":{"folder":"INBOX"}}""")]
+    [InlineData("""{"v":1,"last":"2026-12-07T10:00:00+08:00","folders":{},"unread":[],"recent":[],"cleared":{"folder":"INBOX","validity":1,"tries":0,"uids":[-1]}}""")]
     public void WrongShapes_AreNull(string text) => Assert.Null(Checkpoint.Parse(text));
 
     [Fact] public void KeepsOnlyTheNewestUnreadAndRecent()

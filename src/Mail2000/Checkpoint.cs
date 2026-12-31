@@ -5,6 +5,34 @@ using DeskNotifier.Plugins.Mail2000.Rules;
 
 namespace DeskNotifier.Plugins.Mail2000;
 
+/// <summary>一封使用者刪除或復原過的信，現在在哪裡、要去哪裡。</summary>
+/// <param name="Mail">通知的識別碼，搬到哪裡都不變。</param>
+/// <param name="At">現在在哪個資料夾、編號多少。每搬一次編號都會換。</param>
+/// <param name="WantsTrash">使用者要它在資源回收筒，false 是原本的資料夾。</param>
+internal sealed record MailMove(TrackedMail Mail, TrackedMail At, bool WantsTrash)
+{
+    /// <summary>已經複製到 <see cref="At"/>，原本這一封還沒刪。</summary>
+    public TrackedMail? Leftover { get; init; }
+
+    /// <summary>開始複製之前目的地的位置。複製到一半斷線的話，從這裡之後找有沒有其實已經複製好了。</summary>
+    public FolderPosition? Since { get; init; }
+
+    /// <summary>通知過、還沒讀。搬回來之後要接著追蹤。</summary>
+    public bool WasUnread { get; init; }
+
+    public int Tries { get; init; }
+
+    public bool IsInTrash => At.Folder != Mail.Folder;
+
+    public bool IsDone => Leftover is null && WantsTrash == IsInTrash;
+}
+
+/// <summary>清掉信的時候，暫時拿掉刪除記號的別的信。還留著代表中間斷線，記號要放回去。</summary>
+internal sealed record ClearedMarks(string Folder, uint UidValidity, IReadOnlyList<uint> Uids)
+{
+    public int Tries { get; init; }
+}
+
 /// <summary>
 /// 存在主程式的「看到哪裡」。會存成沒有加密的檔案，所以只放資料夾位置、UID 和 Message-ID 的雜湊，不放主旨和寄件人。
 /// </summary>
@@ -17,7 +45,19 @@ internal sealed record Checkpoint(
     public const int MaxUnread = 100;
     public const int MaxRecent = 200;
 
+    /// <summary>記住幾封搬過的信在哪裡。超過丟最舊的，那幾則復原時信不會跟著回來。還沒搬完的不丟。</summary>
+    public const int MaxMoved = 300;
+
     private const int Version = 1;
+
+    /// <summary>搬過和正要搬的信，最近的在後面。</summary>
+    public IReadOnlyList<MailMove> Moves { get; init; } = [];
+
+    /// <summary>要放回去的刪除記號，沒有的話是 null。</summary>
+    public ClearedMarks? Cleared { get; init; }
+
+    /// <summary>這則通知的信現在在哪裡。沒有搬過就是原本的地方。</summary>
+    public TrackedMail LocationOf(TrackedMail mail) => Moves.FirstOrDefault(m => m.Mail == mail)?.At ?? mail;
 
     /// <summary>null、空字串、看不懂、版本不對、欄位缺或型別錯都回傳 null，不丟例外。</summary>
     public static Checkpoint? Parse(string? text)
@@ -55,15 +95,8 @@ internal sealed record Checkpoint(
             var unread = new List<TrackedMail>();
             foreach (var entry in unreadArray.EnumerateArray())
             {
-                if (entry.ValueKind != JsonValueKind.Object
-                    || Str(entry, "folder") is not { } folder
-                    || !TryGetUInt(entry, "validity", out var validity)
-                    || !TryGetUInt(entry, "uid", out var uid))
-                {
-                    return null;
-                }
-
-                unread.Add(new TrackedMail(folder, validity, uid));
+                if (Mail(entry) is not { } mail) return null;
+                unread.Add(mail);
             }
 
             var recent = new List<string>();
@@ -73,9 +106,27 @@ internal sealed record Checkpoint(
                 recent.Add(hash.GetString()!);
             }
 
-            return new Checkpoint(last, folders, unread, recent);
+            // 1.3.0 才有，舊的沒有這兩個欄位
+            var moves = new List<MailMove>();
+            if (root.TryGetProperty("moves", out var moveArray))
+            {
+                foreach (var entry in moveArray.EnumerateArray())
+                {
+                    if (Move(entry) is not { } move) return null;
+                    moves.Add(move);
+                }
+            }
+
+            ClearedMarks? cleared = null;
+            if (root.TryGetProperty("cleared", out var marks) && marks.ValueKind != JsonValueKind.Null)
+            {
+                if (Str(marks, "folder") is not { } folder || !TryGetUInt(marks, "validity", out var validity) || !TryGetUInt(marks, "tries", out var tries)) return null;
+                cleared = new ClearedMarks(folder, validity, [.. marks.GetProperty("uids").EnumerateArray().Select(u => u.GetUInt32())]) { Tries = (int)tries };
+            }
+
+            return new Checkpoint(last, folders, unread, recent) { Moves = moves, Cleared = cleared };
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {
             // 字串裡有單獨的 surrogate 跳脫（例如 \ud800）時，JsonDocument.Parse 不會擋，GetString 和 Name 才丟 InvalidOperationException
             return null;
@@ -88,9 +139,50 @@ internal sealed record Checkpoint(
         v = Version,
         last = LastPollAt.ToString("O", CultureInfo.InvariantCulture),
         folders = Folders.ToDictionary(f => f.Key, f => new { validity = f.Value.UidValidity, next = f.Value.UidNext }),
-        unread = TakeLast(Unread, MaxUnread).Select(u => new { folder = u.Folder, validity = u.UidValidity, uid = u.Uid }),
+        unread = TakeLast(Unread, MaxUnread).Select(Written),
         recent = TakeLast(RecentMessageIdHashes, MaxRecent),
+        moves = KeptMoves().Select(m => new
+        {
+            mail = Written(m.Mail),
+            at = Written(m.At),
+            trash = m.WantsTrash,
+            left = m.Leftover is { } left ? Written(left) : null,
+            since = m.Since is { } since ? new { validity = since.UidValidity, next = since.UidNext } : null,
+            unread = m.WasUnread,
+            tries = m.Tries,
+        }),
+        cleared = Cleared is { } cleared ? new { folder = cleared.Folder, validity = cleared.UidValidity, uids = cleared.Uids, tries = cleared.Tries } : null,
     });
+
+    private IEnumerable<MailMove> KeptMoves()
+    {
+        var drop = Moves.Where(m => m.IsDone).Take(Moves.Count - MaxMoved).ToHashSet();
+        return Moves.Where(m => !drop.Contains(m));
+    }
+
+    private static object Written(TrackedMail mail) => new { folder = mail.Folder, validity = mail.UidValidity, uid = mail.Uid };
+
+    private static TrackedMail? Mail(JsonElement entry) =>
+        entry.ValueKind == JsonValueKind.Object && Str(entry, "folder") is { } folder && TryGetUInt(entry, "validity", out var validity) && TryGetUInt(entry, "uid", out var uid)
+            ? new TrackedMail(folder, validity, uid)
+            : null;
+
+    // 缺欄位時 GetProperty 丟 KeyNotFoundException，型別不對丟 InvalidOperationException，Parse 會接住
+    private static MailMove? Move(JsonElement entry)
+    {
+        if (Mail(entry.GetProperty("mail")) is not { } mail || Mail(entry.GetProperty("at")) is not { } at || !TryGetUInt(entry, "tries", out var tries)) return null;
+
+        var (left, since) = (entry.GetProperty("left"), entry.GetProperty("since"));
+        TrackedMail? leftover = null;
+        if (left.ValueKind != JsonValueKind.Null && (leftover = Mail(left)) is null) return null;
+        return new MailMove(mail, at, entry.GetProperty("trash").GetBoolean())
+        {
+            Leftover = leftover,
+            Since = since.ValueKind == JsonValueKind.Null ? null : new FolderPosition(since.GetProperty("validity").GetUInt32(), since.GetProperty("next").GetUInt32()),
+            WasUnread = entry.GetProperty("unread").GetBoolean(),
+            Tries = (int)tries,
+        };
+    }
 
     private static IEnumerable<T> TakeLast<T>(IReadOnlyList<T> list, int max) => list.Count > max ? list.Skip(list.Count - max) : list;
 
