@@ -1,5 +1,6 @@
 using DeskKit.Forms;
 using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail2000.Rules;
 using DeskNotifier.PluginSdk;
 using DeskNotifier.PluginSdk.Testing;
 using Microsoft.Extensions.Time.Testing;
@@ -12,7 +13,7 @@ public class Mail2000PluginTests
     public void Fields_MatchTheDesign()
     {
         var fields = new Mail2000Plugin().Fields;
-        Assert.Equal(["server", "account", "password", "interval", "skipFolders", "syncRead"], fields.Select(f => f.Key));
+        Assert.Equal(["server", "account", "password", "interval", "skipFolders", "syncRead", "syncTrash"], fields.Select(f => f.Key));
 
         var server = fields[0];
         Assert.Equal("信箱網址", server.Label);
@@ -51,6 +52,12 @@ public class Mail2000PluginTests
         Assert.Equal("已讀狀態同步到 Mail2000", sync.Label);
         Assert.Equal(FieldKind.Toggle, sync.Kind);
         Assert.Empty(sync.Default);
+
+        var trash = fields[6];
+        Assert.Equal("刪除通知時把信移到資源回收筒", trash.Label);
+        Assert.Equal("移回收件夾時，信也會移回原本的資料夾。", trash.Help);
+        Assert.Equal(FieldKind.Toggle, trash.Kind);
+        Assert.Empty(trash.Default);
     }
 
     [Fact]
@@ -60,7 +67,7 @@ public class Mail2000PluginTests
         Assert.Equal("mail2000", info.Id);
         Assert.Equal("Mail2000", info.Name);
         Assert.Equal("收件夾和你自己建的資料夾有新信時跳通知。", info.Description);
-        Assert.Equal(new Version(0, 16, 0), info.MinimumHostVersion);
+        Assert.Equal(new Version(1, 8, 0), info.MinimumHostVersion);
     }
 
     // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，所以要確認 .csproj 真的有寫，不能只比版本號
@@ -133,11 +140,10 @@ public class Mail2000PluginTests
 
     private static int Count(RecordingContext context, string name) => context.Calls.Count(c => c == name || c.StartsWith($"{name} "));
 
-    private static FieldValues SyncValues() => new(
-        new Dictionary<string, string>
+    private static FieldValues SyncValues(params string[] on) => new(
+        new Dictionary<string, string>((on.Length > 0 ? on : ["syncRead"]).Select(key => KeyValuePair.Create(key, "true")))
         {
             ["server"] = "https://mail.example.com/webmail", ["account"] = "ming@example.com", ["interval"] = "1", ["skipFolders"] = "[]",
-            ["syncRead"] = "true",
         },
         key => key == "password" ? Password : null);
 
@@ -215,6 +221,223 @@ public class Mail2000PluginTests
         await StopAsync(running, stop);
 
         Assert.False(mailbox.IsSeen("INBOX", uid));
+    }
+
+    private const string Trash = "回收筒";
+
+    // 收到一封新信，跳過通知了
+    private static async Task<(FakeMailbox Mailbox, FakeTimeProvider Time, Mail2000Plugin Plugin, RecordingContext Context, Task Running, CancellationTokenSource Stop, string Id)> StartWithMailAsync(params string[] on)
+    {
+        var (mailbox, time, plugin) = Create();
+        mailbox.AddFolder("專案").AddFolder(Trash, FolderRole.Trash);
+        var context = new RecordingContext(SyncValues(on));
+        var (running, stop) = await StartAsync(plugin, context);
+        mailbox.Deliver("專案", time.GetUtcNow().AddMinutes(1), messageId: "a");
+        await AdvanceUntilAsync(time, () => Count(context, "Publish") == 1);
+        return (mailbox, time, plugin, context, running, stop, context.Items[0].Id);
+    }
+
+    private static Task PollAgainAsync(FakeMailbox mailbox, FakeTimeProvider time)
+    {
+        var polls = Polls();
+        return AdvanceUntilAsync(time, () => Polls() > polls + 1);
+
+        int Polls() => mailbox.Calls.Count(c => c.Contains(" GetPosition INBOX", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SyncTrash_MovesTheMail_AndBack_WithoutNotifyingAgain()
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncTrash", "syncRead");
+
+        context.AddTrashChange(new TrashChange(id, true));
+        await WaitUntilAsync(() => mailbox.MailsIn("專案").Count == 0);
+        Assert.Equal(["a"], mailbox.MailsIn(Trash));
+
+        // 在原本的資料夾找不到，不能當成來源刪掉了，不然回收桶裡的通知也會不見
+        await PollAgainAsync(mailbox, time);
+        Assert.DoesNotContain(context.Calls, c => c.StartsWith("MarkDeleted", StringComparison.Ordinal) || c.StartsWith("MarkRead", StringComparison.Ordinal));
+
+        // 在回收桶裡標成已讀、未讀，改的是資源回收筒裡那一封
+        context.AddReadChange(new ReadChange(id, true));
+        await WaitUntilAsync(() => mailbox.IsSeen(Trash, 1));
+        context.AddReadChange(new ReadChange(id, false));
+        await WaitUntilAsync(() => !mailbox.IsSeen(Trash, 1));
+        await PollAgainAsync(mailbox, time);
+
+        context.AddTrashChange(new TrashChange(id, false));
+        await WaitUntilAsync(() => mailbox.MailsIn(Trash).Count == 0);
+        Assert.Equal(["a"], mailbox.MailsIn("專案"));
+        await PollAgainAsync(mailbox, time);
+        Assert.Equal(1, Count(context, "Publish"));
+        Assert.DoesNotContain(context.Calls, c => c.Contains("搬來的舊信", StringComparison.Ordinal));
+
+        // 移回來之後編號變了，兩個方向的已讀還是要通
+        context.AddReadChange(new ReadChange(id, true));
+        await WaitUntilAsync(() => mailbox.IsSeen("專案", 2));
+        await AdvanceUntilAsync(time, () => Count(context, "MarkRead") == 1);
+        Assert.Contains($"MarkRead {id}", context.Calls);
+        await StopAsync(running, stop);
+
+        Assert.DoesNotContain(context.Calls, c => c.Contains("沒有同步", StringComparison.Ordinal));
+        PluginContractChecks.CheckCalls(context);
+    }
+
+    [Fact]
+    public async Task SyncTrash_RestoredMail_DeletedOnTheWeb_IsDeletedHereToo()
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncTrash");
+        context.AddTrashChange(new TrashChange(id, true));
+        context.AddTrashChange(new TrashChange(id, false));
+        context.AddTrashChange(new TrashChange(id, true));
+        await WaitUntilAsync(() => mailbox.MailsIn(Trash).Count == 1);
+        context.AddTrashChange(new TrashChange(id, false));
+        await WaitUntilAsync(() => mailbox.MailsIn(Trash).Count == 0);
+
+        mailbox.RemoveMail("專案", 2);
+        await AdvanceUntilAsync(time, () => Count(context, "MarkDeleted") == 1);
+        await StopAsync(running, stop);
+
+        Assert.Contains($"MarkDeleted {id}", context.Calls);
+    }
+
+    // 看過的信本來不再追蹤。在回收桶裡標成未讀，移回來之後要重新追蹤，在網頁讀過才收得回來
+    [Fact]
+    public async Task SyncTrash_MarkedUnreadInTheTrash_IsWatchedAgainAfterRestoring()
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncTrash", "syncRead");
+        mailbox.SetFlags("專案", 1, isSeen: true);
+        await AdvanceUntilAsync(time, () => Count(context, "MarkRead") == 1);
+        context.AddTrashChange(new TrashChange(id, true));
+        await WaitUntilAsync(() => mailbox.MailsIn("專案").Count == 0);
+
+        context.AddReadChange(new ReadChange(id, false));
+        await WaitUntilAsync(() => !mailbox.IsSeen(Trash, 1));
+        await PollAgainAsync(mailbox, time);
+        Assert.Equal(1, Count(context, "MarkRead"));
+        context.AddTrashChange(new TrashChange(id, false));
+        await WaitUntilAsync(() => mailbox.MailsIn(Trash).Count == 0);
+
+        mailbox.SetFlags("專案", 2, isSeen: true);
+        await AdvanceUntilAsync(time, () => Count(context, "MarkRead") == 2);
+        await StopAsync(running, stop);
+        Assert.Equal(0, Count(context, "MarkDeleted"));
+    }
+
+    // 沒登入成功的連線不能留給下一輪用，要重新登入，使用者才看得到密碼錯了
+    [Fact]
+    public async Task SyncTrash_CannotSignInAgain_TheNextPollReportsIt()
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncTrash");
+        mailbox.Connections[0].DropBefore("ListFolders");
+        mailbox.OnConnect = server => server.Fail("SignIn", new MailKit.Security.AuthenticationException("bad password"));
+
+        context.AddTrashChange(new TrashChange(id, true));
+        await AdvanceUntilAsync(time, () => running.IsCompleted);
+
+        await Assert.ThrowsAsync<PluginSignInException>(() => running);
+        stop.Dispose();
+        Assert.Equal(["a"], mailbox.MailsIn("專案"));
+        Assert.Equal(id, Assert.Single(Checkpoint.Parse(context.Checkpoint)!.Moves).Mail.Id);
+        Assert.All(mailbox.Connections, c => Assert.True(c.IsDisposed));
+    }
+
+    [Fact]
+    public async Task SyncTrash_Off_LeavesTheMailboxAlone()
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncRead");
+
+        context.AddTrashChange(new TrashChange(id, true));
+        await PollAgainAsync(mailbox, time);
+        await StopAsync(running, stop);
+
+        Assert.Equal(["a"], mailbox.MailsIn("專案"));
+        Assert.DoesNotContain(mailbox.Calls, c => c.Contains("Copy", StringComparison.Ordinal) || c.Contains("Identify", StringComparison.Ordinal));
+        Assert.Empty(Checkpoint.Parse(context.Checkpoint)!.Moves);
+    }
+
+    // 閒置太久被主機切斷，和搬到一半斷線，都重新登入再接著搬
+    [Theory, InlineData("ListFolders"), InlineData("Copy"), InlineData("Delete")]
+    public async Task SyncTrash_ConnectionDropped_SignsInAgainAndFinishes(string method)
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncTrash");
+        mailbox.Connections[0].DropBefore(method);
+
+        context.AddTrashChange(new TrashChange(id, true));
+        await WaitUntilAsync(() => mailbox.MailsIn("專案").Count == 0);
+        await PollAgainAsync(mailbox, time);
+        await StopAsync(running, stop);
+
+        Assert.Equal(["a"], mailbox.MailsIn(Trash));
+        Assert.Equal(2, mailbox.SignIns);
+        Assert.Contains("Log 沿用的連線斷了，重新連線", context.Calls);
+        Assert.All(mailbox.Connections, c => Assert.True(c.IsDisposed));
+    }
+
+    // 重新登入也不行：通知照常收，下一輪查信之前接著搬
+    [Fact]
+    public async Task SyncTrash_StillFailing_IsFinishedByTheNextPoll()
+    {
+        var (mailbox, time, _, context, running, stop, id) = await StartWithMailAsync("syncTrash");
+        mailbox.Connections[0].DropBefore("Copy");
+        mailbox.OnConnect = server => server.DropBefore("Copy");
+
+        context.AddTrashChange(new TrashChange(id, true));
+        await context.WaitForAsync(c => c.Any(call => call.StartsWith("Log 刪除或復原沒有同步到來源：", StringComparison.Ordinal) && call.Contains(Unreachable, StringComparison.Ordinal)));
+        mailbox.OnConnect = null;
+        await AdvanceUntilAsync(time, () => mailbox.MailsIn("專案").Count == 0);
+        await PollAgainAsync(mailbox, time);
+        await StopAsync(running, stop);
+
+        Assert.Equal(["a"], mailbox.MailsIn(Trash));
+        Assert.Equal(1, Count(context, "ReportConnected"));
+        Assert.Equal(0, Count(context, "MarkDeleted"));
+    }
+
+    // 查詢失敗的那段時間按的刪除，和還沒搬完就關掉程式，下次執行接著搬
+    [Fact]
+    public async Task SyncTrash_NotFinishedBeforeTheRunEnded_IsFinishedByTheNextRun()
+    {
+        var (mailbox, time, plugin, context, running, stop, id) = await StartWithMailAsync("syncTrash");
+        mailbox.Connections[0].Fail("GetPosition", new IOException("VPN 斷了"));
+        mailbox.BeforeList = () => context.AddTrashChange(new TrashChange(id, true));
+        await AdvanceUntilAsync(time, () => running.IsCompleted);
+        await Assert.ThrowsAsync<PluginUnreachableException>(() => running);
+        stop.Dispose();
+        mailbox.BeforeList = null;
+        Assert.Equal(["a"], mailbox.MailsIn("專案"));
+
+        var next = new RecordingContext(SyncValues("syncTrash"), context.Checkpoint);
+        await StopAsync(await StartAsync(plugin, next));
+
+        Assert.Empty(mailbox.MailsIn("專案"));
+        Assert.Equal(["a"], mailbox.MailsIn(Trash));
+        Assert.Equal(0, Count(next, "MarkDeleted"));
+    }
+
+    // 關掉開關之後，之前沒搬完的也不能再動信箱。搬過的還是要記得在哪裡，之後打開開關才移得回來
+    [Fact]
+    public async Task SyncTrash_TurnedOff_ForgetsUnfinishedMoves()
+    {
+        var (mailbox, time, plugin, context, running, stop, id) = await StartWithMailAsync("syncTrash");
+        context.AddTrashChange(new TrashChange(id, true));
+        await WaitUntilAsync(() => mailbox.MailsIn("專案").Count == 0);
+        await PollAgainAsync(mailbox, time);
+        await StopAsync(running, stop);
+        var waiting = new TrackedMail("專案", 1, mailbox.Deliver("專案", time.GetUtcNow(), messageId: "b"));
+        var saved = MailMover.Want(Checkpoint.Parse(context.Checkpoint)!, [new TrashChange(waiting.Id, true)]);
+
+        var off = new RecordingContext(SyncValues("syncRead"), saved.Serialize());
+        await StopAsync(await StartAsync(plugin, off));
+        Assert.Equal(["b"], mailbox.MailsIn("專案"));
+        Assert.Equal(id, Assert.Single(Checkpoint.Parse(off.Checkpoint)!.Moves).Mail.Id);
+
+        var on = new RecordingContext(SyncValues("syncTrash"), off.Checkpoint);
+        var again = await StartAsync(plugin, on);
+        on.AddTrashChange(new TrashChange(id, false));
+        await WaitUntilAsync(() => mailbox.MailsIn(Trash).Count == 0);
+        await StopAsync(again);
+        Assert.Equal(["a", "b"], mailbox.MailsIn("專案").Order());
     }
 
     [Fact]

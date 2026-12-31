@@ -19,18 +19,27 @@ internal sealed class ReadSync(IMailServer server, Action<string> log)
 
         var checkpoint = Checkpoint.Parse(checkpointText);
         var unread = checkpoint?.Unread.ToList() ?? [];
-        foreach (var group in latest.GroupBy(p => (p.Key.Folder, p.Key.UidValidity, IsRead: p.Value)))
+        var moves = checkpoint?.Moves.ToList() ?? [];
+
+        // 移到資源回收筒的信，記號要改在那裡的那一封
+        foreach (var group in latest.Select(p => (Mail: p.Key, IsRead: p.Value, At: checkpoint?.LocationOf(p.Key) ?? p.Key)).GroupBy(p => (p.At.Folder, p.At.UidValidity, p.IsRead)))
         {
-            var uids = group.Select(p => p.Key.Uid).ToList();
+            var uids = group.Select(p => p.At.Uid).ToList();
             if (!await server.SetSeenAsync(group.Key.Folder, group.Key.UidValidity, uids, group.Key.IsRead, ct))
             {
                 log($"{group.Key.Folder}：資料夾重建過或打不開，{uids.Count} 封信的已讀狀態沒有同步");
                 continue;
             }
 
-            if (!group.Key.IsRead) unread.AddRange(group.Select(p => p.Key).Where(m => !unread.Contains(m)));
+            if (group.Key.IsRead) continue;
+            foreach (var (mail, _, _) in group)
+            {
+                // 在資源回收筒的不能追蹤，等移回來再放進清單
+                if (moves.FindIndex(m => m.Mail == mail && (m.WantsTrash || m.IsInTrash)) is >= 0 and var index) moves[index] = moves[index] with { WasUnread = true };
+                else if (!unread.Contains(mail)) unread.Add(mail);
+            }
         }
 
-        return checkpoint is null ? checkpointText : (checkpoint with { Unread = unread }).Serialize();
+        return checkpoint is null ? checkpointText : (checkpoint with { Unread = unread, Moves = moves }).Serialize();
     }
 }

@@ -26,7 +26,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
         "mail2000", "Mail2000", "收件夾和你自己建的資料夾有新信時跳通知。",
-        OwnVersion.Of(typeof(Mail2000Plugin)), new Version(0, 16, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
+        OwnVersion.Of(typeof(Mail2000Plugin)), new Version(1, 8, 0), "M3 5h18v14H3zM3 7l9 6 9-6", "#B45309");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =
@@ -41,6 +41,7 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
         },
         new("skipFolders", "不用跳通知的資料夾", FieldKind.MultiChoice) { LoadsChoices = true },
         new("syncRead", "已讀狀態同步到 Mail2000", FieldKind.Toggle),
+        new("syncTrash", "刪除通知時把信移到資源回收筒", FieldKind.Toggle) { Help = "移回收件夾時，信也會移回原本的資料夾。" },
     ];
 
     /// <inheritdoc />
@@ -51,23 +52,72 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
     protected override async Task<PollResult> PollAsync(PollRequest request, CancellationToken ct)
     {
         var values = request.Values;
-        var openUri = values.Url("server");
-        var settings = new MailSettings(values.Text("account"), values.List("skipFolders"), openUri);
+        var settings = new MailSettings(values.Text("account"), values.List("skipFolders"), values.Url("server"));
+        var checkpoint = request.Checkpoint;
+        var moves = Checkpoint.Parse(checkpoint) is { HasUnfinishedMoves: true } unfinished ? unfinished : null;
+        if (moves is not null && !values.Toggle("syncTrash"))
+        {
+            checkpoint = MailMover.Forget(moves).Serialize();
+            moves = null;
+        }
+
+        var hasStarted = false;
+        return await UseServerAsync(request, async server =>
+        {
+            // 上次沒搬完的先搬完再查信，不然搬到一半的信會被當成新信
+            if (moves is not null)
+            {
+                var mover = new MailMover(server, state => request.SaveCheckpoint(state.Serialize()), request.Log) { OnListed = () => hasStarted = true };
+                checkpoint = (await mover.ResumeAsync(moves, ct)).Serialize();
+                request.SaveCheckpoint(checkpoint);
+            }
+
+            return await new MailPoller(server, settings, _time, request.Log) { OnListed = () => hasStarted = true }.PollAsync(checkpoint, ct);
+        }, () => !hasStarted, ct);
+    }
+
+    // 沿用查詢時的連線。開關關著就不碰信箱（已讀同步的設計）
+    protected override Task<string> SyncReadAsync(PollRequest request, IReadOnlyList<ReadChange> changes, CancellationToken ct) =>
+        request.Values.Toggle("syncRead") && request.Session is IMailServer server
+            ? new ReadSync(server, request.Log).ApplyAsync(request.Checkpoint!, changes, ct)
+            : Task.FromResult(request.Checkpoint!);
+
+    // 開關關著就不碰信箱（刪除同步的設計）
+    protected override async Task<string> SyncTrashAsync(PollRequest request, IReadOnlyList<TrashChange> changes, CancellationToken ct)
+    {
+        if (!request.Values.Toggle("syncTrash") || Checkpoint.Parse(request.Checkpoint) is not { } checkpoint) return request.Checkpoint!;
+
+        // 先記下來再動手，之後斷線或程式被關掉，下一輪查信之前會接著搬
+        Save(MailMover.Want(checkpoint, changes));
+        ct.ThrowIfCancellationRequested();
+
+        return (await UseServerAsync(request, server => new MailMover(server, Save, request.Log).ResumeAsync(checkpoint, ct), () => true, ct)).Serialize();
+
+        void Save(Checkpoint state)
+        {
+            checkpoint = state;
+            request.SaveCheckpoint(state.Serialize());
+        }
+    }
+
+    /// <summary>用沿用的連線做一件事，沒有的話登入。沿用的連線斷了，重新登入再做一次，只有這一次，再失敗就往外丟。</summary>
+    /// <param name="canRetry">斷線之後可不可以再做一次。</param>
+    private async Task<T> UseServerAsync<T>(PollRequest request, Func<IMailServer, Task<T>> work, Func<bool> canRetry, CancellationToken ct)
+    {
+        var values = request.Values;
         var duringConnect = false;
         try
         {
             if (request.Session is IMailServer reused)
             {
-                var poller = new MailPoller(reused, settings, _time, request.Log);
                 try
                 {
-                    return await poller.PollAsync(request.Checkpoint, ct);
+                    return await work(reused);
                 }
-                catch (Exception e) when (!poller.HasListedFolders && !ct.IsCancellationRequested
+                catch (Exception e) when (canRetry() && !ct.IsCancellationRequested
                                           && MailErrors.Translate(e, duringConnect: false) is PluginUnreachableException)
                 {
-                    // 主機切斷閒置的連線時同一輪重連一次，圖示才不會閃一下「連不上」
-                    // 只重連這一次，重連後再失敗就往外丟
+                    // 主機切斷閒置的連線時馬上重連，圖示才不會閃一下「連不上」
                     request.Log("沿用的連線斷了，重新連線");
                 }
             }
@@ -79,21 +129,25 @@ public sealed class Mail2000Plugin : PollingNotifierPlugin
             request.Session = server;
             request.Log("登入信箱");
             duringConnect = true;
-            await server.SignInAsync(openUri.Host, settings.Account, values.Secret("password") ?? "", ct);
+            try
+            {
+                await server.SignInAsync(values.Url("server").Host, values.Text("account"), values.Secret("password") ?? "", ct);
+            }
+            catch
+            {
+                // 沒登入成功的連線不能留給下一輪用
+                request.Session = null;
+                throw;
+            }
+
             duringConnect = false;
-            return await new MailPoller(server, settings, _time, request.Log).PollAsync(request.Checkpoint, ct);
+            return await work(server);
         }
         catch (Exception e) when (Translate(e, duringConnect, ct) is { } translated)
         {
             throw translated;
         }
     }
-
-    // 沿用查詢時的連線。開關關著就不碰信箱（已讀同步的設計）
-    protected override Task<string> SyncReadAsync(PollRequest request, IReadOnlyList<ReadChange> changes, CancellationToken ct) =>
-        request.Values.Toggle("syncRead") && request.Session is IMailServer server
-            ? new ReadSync(server, request.Log).ApplyAsync(request.Checkpoint!, changes, ct)
-            : Task.FromResult(request.Checkpoint!);
 
     /// <inheritdoc />
     public override async Task<IReadOnlyList<FieldChoice>> LoadChoicesAsync(string fieldKey, FieldValues values, CancellationToken ct)

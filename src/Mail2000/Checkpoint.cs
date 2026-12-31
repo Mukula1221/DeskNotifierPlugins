@@ -56,6 +56,9 @@ internal sealed record Checkpoint(
     /// <summary>要放回去的刪除記號，沒有的話是 null。</summary>
     public ClearedMarks? Cleared { get; init; }
 
+    /// <summary>還有信沒搬完，或刪除記號沒放回去。</summary>
+    public bool HasUnfinishedMoves => Cleared is not null || Moves.Any(m => !m.IsDone);
+
     /// <summary>這則通知的信現在在哪裡。沒有搬過就是原本的地方。</summary>
     public TrackedMail LocationOf(TrackedMail mail) => Moves.FirstOrDefault(m => m.Mail == mail)?.At ?? mail;
 
@@ -156,7 +159,8 @@ internal sealed record Checkpoint(
 
     private IEnumerable<MailMove> KeptMoves()
     {
-        var drop = Moves.Where(m => m.IsDone).Take(Moves.Count - MaxMoved).ToHashSet();
+        // 移回來還沒看的，忘了搬到哪裡就會在原本的編號找不到，被當成來源刪掉了
+        var drop = Moves.Where(m => m.IsDone && !Unread.Contains(m.Mail)).Take(Moves.Count - MaxMoved).ToHashSet();
         return Moves.Where(m => !drop.Contains(m));
     }
 

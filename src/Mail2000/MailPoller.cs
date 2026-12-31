@@ -11,8 +11,8 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
 {
     public const int MaxNewPerFolder = 200;
 
-    /// <summary>這一輪的第一個指令（列資料夾）成功了沒有。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
-    public bool HasListedFolders { get; private set; }
+    /// <summary>這一輪的第一個指令（列資料夾）成功時呼叫。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
+    public Action? OnListed { get; init; }
 
     /// <summary>一輪的內文合計最多抓幾個 bytes。測試才改。</summary>
     internal long MaxRoundBytes { get; init; } = MailContent.MaxRoundBytes;
@@ -20,7 +20,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     public async Task<PollResult> PollAsync(string? checkpoint, CancellationToken ct)
     {
         var all = await server.ListFoldersAsync(ct);
-        HasListedFolders = true;
+        OnListed?.Invoke();
 
         var watched = FolderSelection.Watched(all, settings.SkippedFolders);
         var now = time.GetUtcNow();
@@ -40,6 +40,9 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var context = new RuleContext(settings.Account, now, previous.LastPollAt, previous.RecentMessageIdHashes.ToHashSet());
         var found = new List<(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash)>();
         var hashesThisPoll = new HashSet<string>();
+
+        // 復原通知時移回來的信，在原本的資料夾是新的編號，不是新信
+        var movedHere = previous.Moves.Select(m => m.At).ToHashSet();
         var unavailable = new HashSet<string>();
 
         foreach (var folder in watched)
@@ -94,6 +97,9 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             var (moved, tooOld) = (0, 0);
             foreach (var mail in mails)
             {
+                var tracked = new TrackedMail(folder.FullName, position.UidValidity, mail.Uid);
+                if (movedHere.Contains(tracked)) continue;
+
                 var reason = MailRules.Check(mail, context);
                 var hash = MailRules.HashMessageId(mail.MessageId);
 
@@ -103,7 +109,6 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 switch (reason)
                 {
                     case null:
-                        var tracked = new TrackedMail(folder.FullName, position.UidValidity, mail.Uid);
                         var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUri);
                         found.Add((item, mail.ReceivedAt, tracked, hash));
                         break;
@@ -124,7 +129,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             positions[folder.FullName] = new FolderPosition(position.UidValidity, Math.Max(next, fetchedNext));
         }
 
-        var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous.Unread, watched, unavailable, ct);
+        var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous, watched, unavailable, ct);
         var contents = await LoadContentsAsync([.. found.Select(f => f.Tracked)], ct);
         var sorted = found
             .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = MailNotifications.WithContent(f.Item, content.Content, content.PlainText) } : f)
@@ -135,7 +140,11 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             now,
             positions,
             [.. kept, .. sorted.Select(f => f.Tracked)],
-            [.. previous.RecentMessageIdHashes, .. sorted.Select(f => f.Hash).OfType<string>()]);
+            [.. previous.RecentMessageIdHashes, .. sorted.Select(f => f.Hash).OfType<string>()])
+        {
+            Moves = previous.Moves,
+            Cleared = previous.Cleared,
+        };
         return new PollResult(result.Serialize(), [.. sorted.Select(f => f.Item)]) { ReadElsewhere = readElsewhere, DeletedElsewhere = deletedElsewhere };
     }
 
@@ -214,17 +223,19 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     }
 
     private async Task<(List<TrackedMail> Kept, List<string> ReadElsewhere, List<string> DeletedElsewhere)> CheckTrackedAsync(
-        IReadOnlyList<TrackedMail> tracked, IReadOnlyList<MailFolder> watched, IReadOnlySet<string> unavailable, CancellationToken ct)
+        Checkpoint previous, IReadOnlyList<MailFolder> watched, IReadOnlySet<string> unavailable, CancellationToken ct)
     {
+        // 移到資源回收筒又移回來的信，編號和通知的識別碼不一樣
+        var tracked = previous.Unread.Select(mail => (Mail: mail, At: previous.LocationOf(mail))).ToList();
         var watchedNames = watched.Select(f => f.FullName).ToHashSet();
         var unopened = new HashSet<string>(unavailable);
         var states = new Dictionary<string, FolderStates>();
-        foreach (var group in tracked.GroupBy(t => t.Folder))
+        foreach (var group in tracked.GroupBy(t => t.At.Folder))
         {
             // 不在這次要查的清單（被刪、被改名、使用者剛勾成不用跳通知）就不問主機，下面當成讀過
             if (!watchedNames.Contains(group.Key) || unopened.Contains(group.Key)) continue;
 
-            var folderStates = await server.GetStatesAsync(group.Key, [.. group.Select(t => t.Uid).Distinct()], ct);
+            var folderStates = await server.GetStatesAsync(group.Key, [.. group.Select(t => t.At.Uid).Distinct()], ct);
             if (folderStates is null) unopened.Add(group.Key);
             else states[group.Key] = folderStates;
         }
@@ -233,25 +244,25 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var kept = new List<TrackedMail>();
         var readElsewhere = new List<string>();
         var deletedElsewhere = new List<string>();
-        foreach (var mail in tracked)
+        foreach (var (mail, at) in tracked)
         {
-            if (!watchedNames.Contains(mail.Folder))
+            if (!watchedNames.Contains(at.Folder))
             {
                 readElsewhere.Add(mail.Id);
                 continue;
             }
 
             // 資料夾還在清單上、只是這一輪打不開：信可能還沒處理，先留著，打得開的那一輪再確認
-            if (unopened.Contains(mail.Folder))
+            if (unopened.Contains(at.Folder))
             {
                 kept.Add(mail);
                 continue;
             }
 
             // 信被搬走或主機上不存在，Desk Notifier 裡的通知就永久刪除
-            if (!states.TryGetValue(mail.Folder, out var folder)
-                || folder.UidValidity != mail.UidValidity
-                || !folder.States.TryGetValue(mail.Uid, out var state)
+            if (!states.TryGetValue(at.Folder, out var folder)
+                || folder.UidValidity != at.UidValidity
+                || !folder.States.TryGetValue(at.Uid, out var state)
                 || state.IsDeleted)
                 deletedElsewhere.Add(mail.Id);
             else if (state.IsSeen) readElsewhere.Add(mail.Id);

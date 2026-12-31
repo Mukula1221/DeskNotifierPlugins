@@ -196,6 +196,19 @@ public sealed class MailMoverTests
         Assert.Empty(_saved.Moves);
     }
 
+    // 舊版不認得「回收筒」這個名稱，主機又沒有標出來的話，裡面的信也會跳通知
+    [Fact]
+    public async Task MailAlreadyInTheTrash_StaysThere()
+    {
+        var mail = new TrackedMail(Trash, 3, _mailbox.Deliver(Trash, Now, messageId: "a"));
+        await MoveAsync(true, mail);
+
+        Assert.Equal(["a"], _mailbox.MailsIn(Trash));
+        Assert.DoesNotContain(_mailbox.Calls, c => c.Contains(" Copy ", StringComparison.Ordinal));
+        Assert.Empty(_saved.Moves);
+        Assert.Empty(_log);
+    }
+
     // 在網頁清空資源回收筒之後按復原，信救不回來，通知照樣回收件夾
     [Fact]
     public async Task Restore_WhenTheTrashWasEmptied_OnlyLogs()

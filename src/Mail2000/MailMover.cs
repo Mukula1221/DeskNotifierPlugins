@@ -19,6 +19,9 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
 
     private Checkpoint _state = null!;
 
+    /// <summary>第一個指令（列資料夾）成功時呼叫。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
+    public Action? OnListed { get; init; }
+
     /// <summary>記下使用者要這幾則的信在哪裡，還不動手。沒有搬過的信要移回來，就什麼都不用做。</summary>
     public static Checkpoint Want(Checkpoint checkpoint, IReadOnlyList<TrashChange> changes)
     {
@@ -44,16 +47,24 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
         return checkpoint with { Moves = moves, Unread = unread };
     }
 
+    /// <summary>不搬了，信現在在哪裡就留在哪裡。使用者關掉開關之後用。搬過的還是記得在哪裡，之後打開開關才移得回來。</summary>
+    public static Checkpoint Forget(Checkpoint checkpoint) => checkpoint with
+    {
+        Moves = [.. checkpoint.Moves.Select(m => m.IsDone ? m : Stay(m)).Where(m => m.At != m.Mail)],
+        Cleared = null,
+    };
+
     /// <summary>把還沒搬完的搬完。</summary>
     /// <returns>新的 checkpoint。</returns>
     /// <exception cref="Exception">斷線或逾時，已經做好的都存檔了，換一條連線再呼叫一次就會接著做。</exception>
     public async Task<Checkpoint> ResumeAsync(Checkpoint checkpoint, CancellationToken ct)
     {
         _state = checkpoint;
-        if (_state.Cleared is null && _state.Moves.All(m => m.IsDone)) return Finish();
+        if (!_state.HasUnfinishedMoves) return Finish();
 
         // 沿用的連線可能早就斷了。先做一件不會改信箱的事，這種斷線才不會算成試過一次
         var folders = await server.ListFoldersAsync(ct);
+        OnListed?.Invoke();
         CountTry();
         await PutMarksBackAsync(ct);
         await DeleteLeftoversAsync(ct);
@@ -64,6 +75,9 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
             log($"找不到資源回收筒，{lost.Count} 封信沒有搬");
             GiveUp(lost);
         }
+
+        // 本來就在資源回收筒的不用搬。主機沒有標出來時，舊版的插件會對裡面的信跳通知
+        GiveUp([.. Pending().Where(m => m.WantsTrash && m.At.Folder == trash)]);
 
         foreach (var group in Pending().GroupBy(m => (m.At.Folder, m.At.UidValidity, To: m.WantsTrash ? trash! : m.Mail.Folder)).ToList())
         {
@@ -236,9 +250,12 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
     // 放棄的那幾封，現在在哪裡就算在哪裡
     private void GiveUp(IReadOnlyCollection<MailMove> moves)
     {
-        Replace(moves.ToDictionary(m => m, m => m with { WantsTrash = m.IsInTrash, Leftover = null, Since = null }));
+        if (moves.Count == 0) return;
+        Replace(moves.ToDictionary(m => m, Stay));
         save(_state);
     }
+
+    private static MailMove Stay(MailMove move) => move with { WantsTrash = move.IsInTrash, Leftover = null, Since = null };
 
     private List<MailMove> Without(IReadOnlyList<MailMove> moves, Func<MailMove, bool> isBad, Func<int, string> why)
     {

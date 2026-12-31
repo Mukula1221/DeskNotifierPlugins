@@ -72,6 +72,21 @@ public class CheckpointTests
         Assert.Equal(350u, parsed.Moves[^1].Mail.Uid);
     }
 
+    // 移回來還沒看的信，忘了搬到哪裡就會在原本的編號找不到，被當成來源刪掉了，通知跟著永久刪除
+    [Fact] public void KeepsMovesOfUnreadMails_NoMatterHowOld()
+    {
+        static TrackedMail Mail(int uid) => new("INBOX", 1, (uint)uid);
+        var cp = new Checkpoint(At, new Dictionary<string, FolderPosition>(), [Mail(1)], [])
+        {
+            Moves = [.. Enumerable.Range(1, 350).Select(uid => new MailMove(Mail(uid), Mail(uid + 1000), false))],
+        };
+
+        var parsed = Checkpoint.Parse(cp.Serialize())!;
+
+        Assert.Equal(Mail(1001), parsed.LocationOf(Mail(1)));
+        Assert.Equal(Checkpoint.MaxMoved, parsed.Moves.Count);
+    }
+
     [Theory, InlineData(null), InlineData(""), InlineData("{"), InlineData("""{"v":999}"""), InlineData("[]")]
     public void Unreadable_IsNull(string? text) => Assert.Null(Checkpoint.Parse(text));
 
