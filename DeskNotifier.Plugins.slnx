@@ -8,6 +8,7 @@
     <Project Path="../desk-notifier/src/DeskNotifier.PluginSdk.Testing/DeskNotifier.PluginSdk.Testing.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/Email/Email.csproj" />
     <Project Path="src/GitHub/GitHub.csproj" />
     <Project Path="src/GitLab/GitLab.csproj" />
     <Project Path="src/Jira/Jira.csproj" />
@@ -15,6 +16,7 @@
     <Project Path="src/Mail2000/Mail2000.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Email.Tests/Email.Tests.csproj" />
     <Project Path="tests/GitHub.Tests/GitHub.Tests.csproj" />
     <Project Path="tests/GitLab.Tests/GitLab.Tests.csproj" />
     <Project Path="tests/Jira.Tests/Jira.Tests.csproj" />

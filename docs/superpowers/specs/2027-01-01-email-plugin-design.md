@@ -185,7 +185,7 @@ Gmail、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知，點
 
 收件匣一定先查，第 3 步才有用。沒有新信，或一個分頁都沒勾時，不用問 Gmail。
 
-勾選清單的程式沿用 GitLab、GitHub、Jira 插件的「要通知的事」〔查過：`src/Shared/Topics.cs`〕。分頁的名稱照 [Gmail 的說明頁](https://support.google.com/mail/answer/3094499?hl=zh-Hant)〔查過〕，沒有打開網頁上的分頁對過〔沒查〕。
+勾選清單的樣子和 GitLab、GitHub、Jira 插件的「要通知的事」一樣。分頁的名稱照 [Gmail 的說明頁](https://support.google.com/mail/answer/3094499?hl=zh-Hant)〔查過〕，沒有打開網頁上的分頁對過〔沒查〕。
 
 使用者自己設了「略過收件匣」而且有標籤的信，不看分頁，照樣跳。不想收到的話，在「不用跳通知的資料夾」勾那個標籤。〔Claude 定・使用者看過 1/1：那是使用者自己分好的〕
 

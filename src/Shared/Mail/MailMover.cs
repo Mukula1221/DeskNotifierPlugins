@@ -19,6 +19,8 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
 
     private Checkpoint _state = null!;
 
+    public FolderRules Folders { get; init; } = FolderRules.Default;
+
     /// <summary>第一個指令（列資料夾）成功時呼叫。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
     public Action? OnListed { get; init; }
 
@@ -69,7 +71,7 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
         await PutMarksBackAsync(ct);
         await DeleteLeftoversAsync(ct);
 
-        var trash = FolderSelection.Trash(folders)?.FullName;
+        var trash = FolderSelection.Trash(folders, Folders)?.FullName;
         if (trash is null && Pending().Where(m => m.WantsTrash).ToList() is { Count: > 0 } lost)
         {
             log($"找不到資源回收筒，{lost.Count} 封信沒有搬");

@@ -56,7 +56,8 @@ internal interface IMailServer : IDisposable
     Task SignOutAsync(CancellationToken ct);
 }
 
-internal enum FolderRole { Normal, Inbox, Trash, Junk, Sent, Drafts }
+/// <summary><see cref="Virtual"/> 是「所有郵件」「已加星號」這種，裡面都是別的資料夾已經有的信。</summary>
+internal enum FolderRole { Normal, Inbox, Trash, Junk, Sent, Drafts, Virtual }
 
 internal sealed record MailFolder(string FullName, string Name, string? ParentFullName, FolderRole Role, bool CanOpen);
 
@@ -64,7 +65,11 @@ internal sealed record FolderPosition(uint UidValidity, uint UidNext);
 
 internal sealed record MailSummary(
     uint Uid, string? MessageId, string? FromName, string? FromAddress, string? Subject,
-    DateTimeOffset? SentAt, DateTimeOffset ReceivedAt, bool IsSeen, bool IsDeleted);
+    DateTimeOffset? SentAt, DateTimeOffset ReceivedAt, bool IsSeen, bool IsDeleted)
+{
+    /// <summary>Gmail 網頁版網址用的編號。不是 Gmail 是 null。</summary>
+    public ulong? GmailId { get; init; }
+}
 
 internal sealed record MailState(bool IsSeen, bool IsDeleted);
 

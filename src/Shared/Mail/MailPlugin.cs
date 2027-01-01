@@ -60,7 +60,7 @@ public abstract class MailPlugin : PollingNotifierPlugin
             // 上次沒搬完的先搬完再查信，不然搬到一半的信會被當成新信
             if (moves is not null)
             {
-                var mover = new MailMover(server, state => request.SaveCheckpoint(state.Serialize()), request.Log) { OnListed = () => hasStarted = true };
+                var mover = new MailMover(server, state => request.SaveCheckpoint(state.Serialize()), request.Log) { Folders = settings.Folders, OnListed = () => hasStarted = true };
                 checkpoint = (await mover.ResumeAsync(moves, ct)).Serialize();
                 request.SaveCheckpoint(checkpoint);
             }
@@ -86,7 +86,8 @@ public abstract class MailPlugin : PollingNotifierPlugin
         Save(MailMover.Want(checkpoint, changes));
         ct.ThrowIfCancellationRequested();
 
-        return (await UseServerAsync(request, server => new MailMover(server, Save, request.Log).ResumeAsync(checkpoint, ct), () => true, ct)).Serialize();
+        var folders = SettingsOf(request.Values).Folders;
+        return (await UseServerAsync(request, server => new MailMover(server, Save, request.Log) { Folders = folders }.ResumeAsync(checkpoint, ct), () => true, ct)).Serialize();
 
         void Save(Checkpoint state)
         {
@@ -146,7 +147,7 @@ public abstract class MailPlugin : PollingNotifierPlugin
     {
         if (fieldKey != SkipFoldersKey) throw new ArgumentException($"欄位 {fieldKey} 沒有選項可以載入。", nameof(fieldKey));
 
-        return UseOnceAsync(values, async server => FolderSelection.Choices(await server.ListFoldersAsync(ct)), ct);
+        return UseOnceAsync(values, async server => FolderSelection.Choices(await server.ListFoldersAsync(ct), SettingsOf(values).Folders), ct);
     }
 
     /// <inheritdoc />

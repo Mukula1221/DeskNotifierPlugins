@@ -98,14 +98,14 @@ internal sealed class FakeMailbox
     /// <summary>放一封新信，回傳它的 UID。</summary>
     public uint Deliver(
         string folder, DateTimeOffset received, string? subject = "測試環境好了", string? fromName = "王小明",
-        string? fromAddress = "wang@example.com", string? messageId = null, DateTimeOffset? sent = null, bool isSeen = false)
+        string? fromAddress = "wang@example.com", string? messageId = null, DateTimeOffset? sent = null, bool isSeen = false, ulong? gmailId = null)
     {
         lock (_gate)
         {
             var target = Find(folder)!;
             var uid = target.UidNext++;
             target.Mails.Add(new MailSummary(
-                uid, messageId ?? $"{uid}.{folder}@example.com", fromName, fromAddress, subject, sent, received, isSeen, false));
+                uid, messageId ?? $"{uid}.{folder}@example.com", fromName, fromAddress, subject, sent, received, isSeen, false) { GmailId = gmailId });
             return uid;
         }
     }
@@ -299,6 +299,8 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
 
     public bool IsDisposed { get; private set; }
 
+    public (string Host, string Account, string Password)? SignedInWith { get; private set; }
+
     /// <summary>之後每次呼叫 <paramref name="method"/>（例如 "ListFolders"、"SignIn"）都丟 <paramref name="error"/>。</summary>
     public void Fail(string method, Exception error)
     {
@@ -307,6 +309,7 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
 
     public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
     {
+        SignedInWith = (host, account, password);
         await EnterAsync("SignIn", host, ct);
     }
 

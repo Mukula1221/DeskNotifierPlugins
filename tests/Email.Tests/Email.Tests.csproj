@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="DeskNotifier.Plugins.Mail" />
+    <Using Include="DeskNotifier.Plugins.Mail.Tests" />
+    <ProjectReference Include="../../src/Email/Email.csproj" />
+    <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
+    <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk.Testing/DeskNotifier.PluginSdk.Testing.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/Mail/*.cs" LinkBase="Shared/Mail" />
+    <Compile Include="../Shared/PreviewSamples.cs" Link="Shared/PreviewSamples.cs" />
+    <Compile Include="../Shared/ProjectVersion.cs" Link="Shared/ProjectVersion.cs" />
+  </ItemGroup>
+</Project>

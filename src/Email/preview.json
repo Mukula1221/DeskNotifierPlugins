@@ -1,0 +1,12 @@
+{
+  "samples": [
+    { "title": "王小明 <wang@example.com>", "body": "週五會議改到下午三點 會議室也換到五樓" },
+    { "title": "陳小華 <chen@example.com>", "body": "報價單 報價單.pdf +2" }
+  ],
+  "setup": [
+    "Gmail、Yahoo：應用程式密碼",
+    "iCloud：App 專用密碼",
+    "其他信箱：收信主機、帳號和密碼",
+    "Outlook.com 和 Microsoft 365 還不支援"
+  ]
+}

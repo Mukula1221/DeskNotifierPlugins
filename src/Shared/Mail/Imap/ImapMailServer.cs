@@ -60,6 +60,8 @@ internal sealed class ImapMailServer : IMailServer
         set => _client.Timeout = value;
     }
 
+    private bool IsGmail => _client.Capabilities.Contains(ImapCapability.GMailExt1);
+
     public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
     {
         await _client.ConnectAsync(host, _port, SecureSocketOptions.SslOnConnect, ct);
@@ -150,7 +152,7 @@ internal sealed class ImapMailServer : IMailServer
         try
         {
             summaries = await target.FetchAsync(
-                new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), new FetchRequest(SummaryItems) { Headers = RawHeaders }, ct);
+                new UniqueIdRange(new UniqueId(start), UniqueId.MaxValue), new FetchRequest(IsGmail ? SummaryItems | MessageSummaryItems.GMailMessageId : SummaryItems) { Headers = RawHeaders }, ct);
         }
         catch (Exception error) when (IsFolderProblem(error))
         {
@@ -539,6 +541,7 @@ internal sealed class ImapMailServer : IMailServer
             : attributes.HasFlag(FolderAttributes.Junk) ? FolderRole.Junk
             : attributes.HasFlag(FolderAttributes.Sent) ? FolderRole.Sent
             : attributes.HasFlag(FolderAttributes.Drafts) ? FolderRole.Drafts
+            : (attributes & (FolderAttributes.All | FolderAttributes.Flagged | FolderAttributes.Important)) != 0 ? FolderRole.Virtual
             : FolderRole.Normal;
     }
 
@@ -557,7 +560,7 @@ internal sealed class ImapMailServer : IMailServer
         return new MailSummary(
             summary.UniqueId.Id, envelope?.MessageId, from?.Name, from?.Address, subject,
             envelope?.Date, summary.InternalDate ?? envelope?.Date ?? DateTimeOffset.UtcNow,
-            state.IsSeen, state.IsDeleted);
+            state.IsSeen, state.IsDeleted) { GmailId = summary.GMailMessageId };
     }
 
     // 主機沒回標頭、或寄件者寫壞了解析不了，交給呼叫端改用 ENVELOPE 的

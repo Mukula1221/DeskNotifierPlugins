@@ -4,7 +4,16 @@ using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mail;
 
-internal sealed record MailSettings(string Account, IReadOnlyCollection<string> SkippedFolders, Uri OpenUri);
+/// <param name="OpenUri">通知的「打開網頁」要開的網址。</param>
+internal sealed record MailSettings(string Account, IReadOnlyCollection<string> SkippedFolders, Uri OpenUri)
+{
+    public FolderRules Folders { get; init; } = FolderRules.Default;
+
+    /// <summary>每封信的網址不一樣時用這個，第二個參數是不是垃圾郵件。null 代表都用 <see cref="OpenUri"/>。</summary>
+    public Func<MailSummary, bool, Uri>? OpenUriOf { get; init; }
+
+    public Uri OpenUriFor(MailSummary mail, bool isJunk) => OpenUriOf?.Invoke(mail, isJunk) ?? OpenUri;
+}
 
 /// <summary>查一輪：讀新信、決定哪些要跳、收掉在別的地方處理過的。不存狀態，上一輪的位置全在 checkpoint 裡。</summary>
 internal sealed class MailPoller(IMailServer server, MailSettings settings, TimeProvider time, Action<string> log)
@@ -22,7 +31,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var all = await server.ListFoldersAsync(ct);
         OnListed?.Invoke();
 
-        var watched = FolderSelection.Watched(all, settings.SkippedFolders);
+        var watched = FolderSelection.Watched(all, settings.SkippedFolders, settings.Folders);
         var now = time.GetUtcNow();
         var previous = Checkpoint.Parse(checkpoint);
         var positions = new Dictionary<string, FolderPosition>();
@@ -109,7 +118,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 switch (reason)
                 {
                     case null:
-                        var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUri);
+                        var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUriFor(mail, isJunk: false));
                         found.Add((item, mail.ReceivedAt, tracked, hash, mail.MessageId));
                         break;
                     case SkipReason.MovedOld or SkipReason.AlreadyNotified:
