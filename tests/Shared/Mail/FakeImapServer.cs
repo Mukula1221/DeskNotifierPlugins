@@ -191,6 +191,9 @@ internal sealed class FakeImapServer : IDisposable
     // 從垃圾桶移出來時，原本的標籤跟著回來。官方文件沒有寫會不會，兩種都要測
     public bool GmailRestoresLabels { get; set; } = true;
 
+    // 主機沒有移動的指令
+    public bool LacksMove { get; set; }
+
     // 主機不給移信
     public bool MoveRefused { get; set; }
 
@@ -323,7 +326,7 @@ internal sealed class FakeImapServer : IDisposable
         };
     }
 
-    private string Capabilities => "IMAP4rev1 AUTH=LOGIN AUTH=PLAIN LITERAL+ NAMESPACE SPECIAL-USE" + (IsGmail ? " X-GM-EXT-1 UNSELECT UIDPLUS MOVE" : "");
+    private string Capabilities => "IMAP4rev1 AUTH=LOGIN AUTH=PLAIN LITERAL+ NAMESPACE SPECIAL-USE" + (IsGmail ? " X-GM-EXT-1 UNSELECT UIDPLUS" + (LacksMove ? "" : " MOVE") : "");
 
     private string SharedNamespace() => SharedPrefix is null ? "NIL" : $"((\"{SharedPrefix}\" \"{Separator}\"))";
 

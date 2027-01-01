@@ -152,6 +152,35 @@ internal sealed class FakeMailbox
         lock (_gate) return [.. Find(folder)!.Mails.Where(m => !m.IsDeleted).Select(m => m.MessageId!)];
     }
 
+    public MoveWay MoveWay { get; set; } = MoveWay.Copy;
+
+    /// <summary>主機不給移動。</summary>
+    public bool RefusesToMove { get; set; }
+
+    /// <summary>主機沒有說新的編號。</summary>
+    public bool HidesNewNumbers { get; set; }
+
+    /// <summary>一個指令最多只搬這幾封，還是說成功。</summary>
+    public int MovesAtMost { get; set; } = int.MaxValue;
+
+    internal IReadOnlyDictionary<uint, uint>? Move(string folder, IReadOnlyCollection<uint> uids, string target)
+    {
+        lock (_gate)
+        {
+            if (RefusesToMove || Find(target) is not { CanOpen: true, IsBroken: false } to) return null;
+            var from = Find(folder)!;
+            var moved = new Dictionary<uint, uint>();
+            foreach (var mail in from.Mails.Where(m => uids.Contains(m.Uid)).OrderBy(m => m.Uid).Take(MovesAtMost).ToList())
+            {
+                moved[mail.Uid] = to.UidNext;
+                to.Mails.Add(mail with { Uid = to.UidNext++ });
+                from.Mails.Remove(mail);
+            }
+
+            return HidesNewNumbers ? new Dictionary<uint, uint>() : moved;
+        }
+    }
+
     /// <summary>主機說複製好了，其實什麼都沒做。</summary>
     public bool PretendsToCopy { get; set; }
 
@@ -401,6 +430,19 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
     {
         await EnterAsync("IdentifySince", $"{folder} {since.UidNext}", ct);
         return Leave("IdentifySince", mailbox.Identify(folder, since.UidValidity, uid => uid >= since.UidNext));
+    }
+
+    public MoveWay MoveWay => mailbox.MoveWay;
+
+    public async Task<IReadOnlyDictionary<uint, uint>?> MoveAsync(
+        string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, Action<IReadOnlyDictionary<uint, string?>> beforeMoving, CancellationToken ct)
+    {
+        await EnterAsync("Move", $"{folder} {uids.Count} {target}", ct);
+        if (mailbox.Identify(folder, uidValidity, uids.Contains) is not { } here) return null;
+        beforeMoving(here);
+        if (here.Count == 0) return new Dictionary<uint, uint>();
+        await EnterAsync("MoveCommand", null, ct);
+        return Leave("Move", mailbox.Move(folder, [.. here.Keys], target));
     }
 
     public async Task<bool> CopyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, CancellationToken ct)

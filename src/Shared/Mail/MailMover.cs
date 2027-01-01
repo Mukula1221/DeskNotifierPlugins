@@ -6,13 +6,17 @@ namespace DeskNotifier.Plugins.Mail;
 
 /// <summary>
 /// 使用者在工具刪除或復原通知時，把信移到資源回收筒，或移回原本的資料夾（刪除同步的設計第 3 節）。
-/// 主機沒有搬信的指令，所以先複製，在目的地找到同一封，才刪原本的。每做完一步就存檔，斷線之後從那裡接著做。
+/// 主機有移動的指令時，同一個資料夾的信一個指令搬完。沒有的話先複製，在目的地找到同一封，才刪原本的。
+/// 每做完一步就存檔，斷線之後從那裡接著做。
 /// </summary>
 /// <param name="save">存檔。丟例外之後，最後存的那一份就是做到哪裡。</param>
 internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Action<string> log)
 {
-    /// <summary>一次搬幾封。</summary>
+    /// <summary>用複製的，一次搬幾封。</summary>
     public const int BatchSize = 50;
+
+    /// <summary>用移動的指令，一次最多幾封。和主程式一次交出來的上限一樣，所以一個資料夾一個指令就搬完。</summary>
+    public const int MoveBatchSize = 1000;
 
     /// <summary>一封最多試幾次。某一封一直讓主機斷線的話，不能每一輪都卡在這裡，從此收不到新通知。</summary>
     public const int MaxTries = 5;
@@ -69,7 +73,15 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
         OnListed?.Invoke();
         CountTry();
         await PutMarksBackAsync(ct);
+        await ResolveAttemptsAsync(ct);
         await DeleteLeftoversAsync(ct);
+
+        var way = server.MoveWay;
+        if (way == MoveWay.None && Pending().ToList() is { Count: > 0 } stuck)
+        {
+            log($"主機沒有移動的指令，{stuck.Count} 封信沒有搬");
+            GiveUp(stuck);
+        }
 
         var trash = FolderSelection.Trash(folders, Folders)?.FullName;
         if (trash is null && Pending().Where(m => m.WantsTrash).ToList() is { Count: > 0 } lost)
@@ -83,7 +95,14 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
 
         foreach (var group in Pending().GroupBy(m => (m.At.Folder, m.At.UidValidity, To: m.WantsTrash ? trash! : m.Mail.Folder)).ToList())
         {
-            foreach (var batch in group.Chunk(BatchSize)) await MoveAsync(group.Key.Folder, group.Key.UidValidity, group.Key.To, batch, ct);
+            if (way == MoveWay.Move)
+            {
+                foreach (var batch in group.Chunk(MoveBatchSize)) await MoveAtOnceAsync(group.Key.Folder, group.Key.UidValidity, group.Key.To, batch, ct);
+            }
+            else
+            {
+                foreach (var batch in group.Chunk(BatchSize)) await MoveAsync(group.Key.Folder, group.Key.UidValidity, group.Key.To, batch, ct);
+            }
         }
 
         return Finish();
@@ -132,6 +151,75 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
         await server.MarkDeletedAsync(cleared.Folder, cleared.UidValidity, cleared.Uids, ct);
         _state = _state with { Cleared = null };
         save(_state);
+    }
+
+    // 下了指令卻沒收到結果的，看信是不是其實已經搬過去了
+    private async Task ResolveAttemptsAsync(CancellationToken ct)
+    {
+        foreach (var group in _state.Moves.Where(m => m.Attempt is not null).GroupBy(m => (m.At.Folder, m.At.UidValidity, m.Attempt!.To, ToValidity: m.Attempt.Since.UidValidity)).ToList())
+        {
+            // 還在原本的地方就是沒搬。要先看這個：別人可以寄一封 Message-ID 一樣的信，只看目的地會認錯
+            var stillThere = await server.IdentifyAsync(group.Key.Folder, group.Key.UidValidity, UidsOf(group), ct);
+            var lost = group.Where(m => stillThere?.ContainsKey(m.At.Uid) != true).ToList();
+            var arrived = lost.Count == 0 ? [] : (await server.IdentifySinceAsync(group.Key.To, lost.MinBy(m => m.Attempt!.Since.UidNext)!.Attempt!.Since, ct) ?? new Dictionary<uint, string?>()).OrderBy(p => p.Key).ToList();
+
+            var resolved = group.Except(lost).ToDictionary(m => m, m => m with { Attempt = null });
+            foreach (var move in lost)
+            {
+                var index = move.Attempt!.MessageId is { } id ? arrived.FindIndex(p => p.Value == id) : -1;
+                resolved[move] = move with { Attempt = null, At = index < 0 ? move.At : new TrackedMail(group.Key.To, group.Key.ToValidity, arrived[index].Key) };
+                if (index >= 0) arrived.RemoveAt(index);
+            }
+
+            Replace(resolved);
+            save(_state);
+        }
+    }
+
+    private async Task MoveAtOnceAsync(string from, uint uidValidity, string to, IReadOnlyList<MailMove> moves, CancellationToken ct)
+    {
+        FolderPosition position;
+        try
+        {
+            position = await server.GetPositionAsync(to, ct);
+        }
+        catch (FolderUnavailableException)
+        {
+            log($"{from}：主機不給搬到「{to}」，{moves.Count} 封信沒有搬");
+            GiveUp(moves);
+            return;
+        }
+
+        // 先記下來再下指令，沒收到結果時才知道要去哪裡找
+        var hasAsked = false;
+        var moved = await server.MoveAsync(from, uidValidity, UidsOf(moves), to, here =>
+        {
+            hasAsked = true;
+            var going = moves.Where(m => here.ContainsKey(m.At.Uid)).ToDictionary(m => m, m => m with { Attempt = new MoveAttempt(to, position, here[m.At.Uid]) });
+            Without(moves, m => !going.ContainsKey(m), n => $"{from}：{n} 封信已經不在了，沒有搬");
+            moves = [.. going.Values];
+            Replace(going);
+            save(_state);
+        }, ct);
+
+        if (!hasAsked)
+        {
+            log($"{from}：資料夾重建過或打不開，{moves.Count} 封信沒有搬");
+            GiveUp(moves);
+            return;
+        }
+
+        Replace(moves.Where(m => moved?.ContainsKey(m.At.Uid) == true).ToDictionary(m => m, m => m with { At = new TrackedMail(to, position.UidValidity, moved![m.At.Uid]), Attempt = null }));
+        save(_state);
+
+        // 主機沒有說新的編號，或只搬了一部分
+        await ResolveAttemptsAsync(ct);
+        if (moved is not null) return;
+
+        var mails = moves.Select(m => m.Mail).ToHashSet();
+        if (Pending().Where(m => mails.Contains(m.Mail)).ToList() is not { Count: > 0 } refused) return;
+        log($"{from}：主機不給搬到「{to}」，{refused.Count} 封信沒有搬");
+        GiveUp(refused);
     }
 
     private async Task MoveAsync(string from, uint uidValidity, string to, IReadOnlyList<MailMove> moves, CancellationToken ct)
@@ -257,7 +345,7 @@ internal sealed class MailMover(IMailServer server, Action<Checkpoint> save, Act
         save(_state);
     }
 
-    private static MailMove Stay(MailMove move) => move with { WantsTrash = move.IsInTrash, Leftover = null, Since = null };
+    private static MailMove Stay(MailMove move) => move with { WantsTrash = move.IsInTrash, Leftover = null, Since = null, Attempt = null };
 
     private List<MailMove> Without(IReadOnlyList<MailMove> moves, Func<MailMove, bool> isBad, Func<int, string> why)
     {

@@ -446,6 +446,33 @@ internal sealed class ImapMailServer : IMailServer
         }
     }
 
+    public MoveWay MoveWay =>
+        _client.Capabilities.Contains(ImapCapability.Move) ? MoveWay.Move : IsGmail ? MoveWay.None : MoveWay.Copy;
+
+    public async Task<IReadOnlyDictionary<uint, uint>?> MoveAsync(
+        string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, Action<IReadOnlyDictionary<uint, string?>> beforeMoving, CancellationToken ct)
+    {
+        try
+        {
+            var destination = await _client.GetFolderAsync(target, ct);
+            var moved = new Dictionary<uint, uint>();
+            var isOpen = await ChangeAsync(folder, uidValidity, async source =>
+            {
+                var summaries = await source.FetchAsync(IdsOf(uids), MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.Flags, ct);
+                var here = summaries.Where(s => !ToState(s).IsDeleted).ToDictionary(s => s.UniqueId.Id, s => MailRules.HashMessageId(s.Envelope?.MessageId));
+                beforeMoving(here);
+                if (here.Count == 0) return;
+
+                foreach (var (from, to) in await source.MoveToAsync(IdsOf(here.Keys), destination, ct)) moved[from.Id] = to.Id;
+            }, ct);
+            return isOpen ? moved : null;
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return null;
+        }
+    }
+
     public async Task<bool> CopyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, CancellationToken ct)
     {
         try

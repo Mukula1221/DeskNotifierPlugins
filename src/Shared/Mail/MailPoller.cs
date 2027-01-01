@@ -39,11 +39,11 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var all = await server.ListFoldersAsync(ct);
         OnListed?.Invoke();
 
-
         // 同一封信在好幾個資料夾時只跳先查到的，分頁也只看收件匣，所以收件匣要最先查
         List<MailFolder> watched = [.. FolderSelection.Watched(all, settings.SkippedFolders, settings.Folders).OrderByDescending(f => f.Role == FolderRole.Inbox)];
         var junk = settings.IncludesJunk ? FolderSelection.Junk(all, settings.Folders) : null;
         if (junk is not null) watched.Add(junk);
+
         var now = time.GetUtcNow();
         var previous = Checkpoint.Parse(checkpoint);
         var positions = new Dictionary<string, FolderPosition>();
@@ -164,6 +164,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             }
 
             found.AddRange(fresh);
+
             // FETCH 和 STATUS 之間才到的信也讀到了，位置要跟著往後，不然下一輪會再跳一次
             var fetchedNext = mails.Count > 0 ? mails[^1].Uid + 1 : 0;
             positions[folder.FullName] = new FolderPosition(position.UidValidity, Math.Max(next, fetchedNext));

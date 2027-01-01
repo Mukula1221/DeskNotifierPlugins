@@ -3,7 +3,7 @@ using DeskNotifier.Plugins.Mail.Rules;
 namespace DeskNotifier.Plugins.Mail.Imap;
 
 /// <summary>
-/// 信箱主機的動作。讀信一律用唯讀，只有 <see cref="SetSeenAsync"/>、<see cref="CopyAsync"/>、<see cref="DeleteAsync"/> 和
+/// 信箱主機的動作。讀信一律用唯讀，只有 <see cref="SetSeenAsync"/>、<see cref="MoveAsync"/>、<see cref="CopyAsync"/>、<see cref="DeleteAsync"/> 和
 /// <see cref="MarkDeletedAsync"/> 會改信箱，要使用者打開對應的開關才會用到。
 /// </summary>
 internal interface IMailServer : IDisposable
@@ -44,6 +44,14 @@ internal interface IMailServer : IDisposable
     // 和 IdentifyAsync 一樣，看 since 之後才放進來的每一封。用來找剛複製過去的
     Task<IReadOnlyDictionary<uint, string?>?> IdentifySinceAsync(string folder, FolderPosition since, CancellationToken ct);
 
+    // 這個主機要怎麼搬信，登入之後才知道
+    MoveWay MoveWay { get; }
+
+    // 用一個指令把這幾封搬到 target。下指令之前先呼叫 beforeMoving，說還在的是哪幾封（UID 對 Message-ID 的雜湊）
+    // 回傳原本的 UID 對新的 UID，主機沒說的不在裡面。資料夾打不開、重建過（沒有呼叫 beforeMoving）或主機拒絕時回傳 null
+    Task<IReadOnlyDictionary<uint, uint>?> MoveAsync(
+        string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, Action<IReadOnlyDictionary<uint, string?>> beforeMoving, CancellationToken ct);
+
     // 複製到 target，原本的不動。資料夾打不開、重建過或主機拒絕時回傳 false
     // 回傳 true 只代表主機沒有拒絕：主機沒有 UIDPLUS 時，MailKit 找不到信也會回報成功。要用 IdentifySinceAsync 確認真的複製了
     Task<bool> CopyAsync(string folder, uint uidValidity, IReadOnlyCollection<uint> uids, string target, CancellationToken ct);
@@ -61,6 +69,19 @@ internal interface IMailServer : IDisposable
 
 /// <summary><see cref="Virtual"/> 是「所有郵件」「已加星號」這種，裡面都是別的資料夾已經有的信。</summary>
 internal enum FolderRole { Normal, Inbox, Trash, Junk, Sent, Drafts, Virtual }
+
+/// <summary>怎麼把信搬到別的資料夾。</summary>
+internal enum MoveWay
+{
+    /// <summary>沒有移動的指令：複製，找到了才刪掉原本那封。</summary>
+    Copy,
+
+    /// <summary>有移動的指令。</summary>
+    Move,
+
+    /// <summary>Gmail 沒有移動的指令。每個資料夾看到的是同一封信，從垃圾桶刪掉就救不回來，所以不搬。</summary>
+    None,
+}
 
 internal sealed record MailFolder(string FullName, string Name, string? ParentFullName, FolderRole Role, bool CanOpen);
 

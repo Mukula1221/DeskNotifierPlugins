@@ -5,6 +5,12 @@ using DeskNotifier.Plugins.Mail.Rules;
 
 namespace DeskNotifier.Plugins.Mail;
 
+/// <summary>下了移動的指令，還沒收到結果。還留著代表中間斷線，不知道搬了沒有。</summary>
+/// <param name="To">要搬到哪個資料夾。</param>
+/// <param name="Since">下指令之前那個資料夾的位置，搬過去的信編號在這之後。</param>
+/// <param name="MessageId">Message-ID 的雜湊，到那個資料夾找信時用。信沒有的話是 null，就找不到。</param>
+internal sealed record MoveAttempt(string To, FolderPosition Since, string? MessageId);
+
 /// <summary>一封使用者刪除或復原過的信，現在在哪裡、要去哪裡。</summary>
 /// <param name="Mail">通知的識別碼，搬到哪裡都不變。</param>
 /// <param name="At">現在在哪個資料夾、編號多少。每搬一次編號都會換。</param>
@@ -17,6 +23,9 @@ internal sealed record MailMove(TrackedMail Mail, TrackedMail At, bool WantsTras
     /// <summary>開始複製之前目的地的位置。複製到一半斷線的話，從這裡之後找有沒有其實已經複製好了。</summary>
     public FolderPosition? Since { get; init; }
 
+    /// <summary>還沒收到結果的移動。使用者換了方向也不能丟，信可能已經在另一邊。</summary>
+    public MoveAttempt? Attempt { get; init; }
+
     /// <summary>通知過、還沒讀。搬回來之後要接著追蹤。</summary>
     public bool WasUnread { get; init; }
 
@@ -24,7 +33,7 @@ internal sealed record MailMove(TrackedMail Mail, TrackedMail At, bool WantsTras
 
     public bool IsInTrash => At.Folder != Mail.Folder;
 
-    public bool IsDone => Leftover is null && WantsTrash == IsInTrash;
+    public bool IsDone => Leftover is null && Attempt is null && WantsTrash == IsInTrash;
 }
 
 /// <summary>清掉信的時候，暫時拿掉刪除記號的別的信。還留著代表中間斷線，記號要放回去。</summary>
@@ -151,6 +160,7 @@ internal sealed record Checkpoint(
             trash = m.WantsTrash,
             left = m.Leftover is { } left ? Written(left) : null,
             since = m.Since is { } since ? new { validity = since.UidValidity, next = since.UidNext } : null,
+            attempt = m.Attempt is { } attempt ? new { to = attempt.To, validity = attempt.Since.UidValidity, next = attempt.Since.UidNext, id = attempt.MessageId } : null,
             unread = m.WasUnread,
             tries = m.Tries,
         }),
@@ -179,9 +189,19 @@ internal sealed record Checkpoint(
         var (left, since) = (entry.GetProperty("left"), entry.GetProperty("since"));
         TrackedMail? leftover = null;
         if (left.ValueKind != JsonValueKind.Null && (leftover = Mail(left)) is null) return null;
+
+        // 電子郵件插件出來之後才有，Mail2000 1.4.0 以前存的檔沒有
+        MoveAttempt? attempt = null;
+        if (entry.TryGetProperty("attempt", out var tried) && tried.ValueKind != JsonValueKind.Null)
+        {
+            if (Str(tried, "to") is not { } to || !TryGetUInt(tried, "validity", out var validity) || !TryGetUInt(tried, "next", out var next)) return null;
+            attempt = new MoveAttempt(to, new FolderPosition(validity, next), Str(tried, "id"));
+        }
+
         return new MailMove(mail, at, entry.GetProperty("trash").GetBoolean())
         {
             Leftover = leftover,
+            Attempt = attempt,
             Since = since.ValueKind == JsonValueKind.Null ? null : new FolderPosition(since.GetProperty("validity").GetUInt32(), since.GetProperty("next").GetUInt32()),
             WasUnread = entry.GetProperty("unread").GetBoolean(),
             Tries = (int)tries,
