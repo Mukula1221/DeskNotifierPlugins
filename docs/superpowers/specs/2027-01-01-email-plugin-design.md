@@ -203,10 +203,10 @@ Gmail、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知，點
 ```
 Amy <amy@example.com>
 [垃圾郵件] 您的包裹無法投遞
-請在 24 小時內確認地址 (https://example.net/verify)
+請在 24 小時內確認地址
 ```
 
-- 內容用純文字顯示，用的是 Mail2000 插件轉不成 Markdown 時的那一種，連結寫成「文字 (網址)」〔查過：`MailContent.cs` 的 `HtmlToPlainText`〕。圖片不顯示。
+- 打開之後內容用純文字顯示，用的是 Mail2000 插件轉不成 Markdown 時的那一種，連結寫成「文字 (網址)」〔查過：`MailContent.cs` 的 `HtmlToPlainText`〕。圖片不顯示。
 - 附件只列檔名和大小，沒有「下載」。
 - 不看分頁。垃圾郵件不在收件匣，沒有分頁。
 - 剛打開開關時只記住現在的位置，不會把資料夾裡原有的垃圾郵件全部跳出來。

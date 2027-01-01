@@ -1,6 +1,6 @@
 # desk-notifier-plugins
 
-Desk Notifier 的插件放在這個 repo。每個插件是 `src` 底下的一個資料夾，目前有 Mattermost、Mail2000、GitLab、Jira 和 GitHub。
+Desk Notifier 的插件放在這個 repo。每個插件是 `src` 底下的一個資料夾，目前有 Mattermost、Mail2000、電子郵件（`Email`）、GitLab、Jira 和 GitHub。兩個收信的插件共用 `src/Shared/Mail`，改那裡的程式時，兩個插件都要測。
 
 ## 資料夾位置
 
@@ -109,8 +109,10 @@ Mattermost 插件要用真的 Mattermost 驗收，步驟寫在 `desk-notifier` r
 
 Mail2000 插件要用真的 Mail2000 信箱驗收，步驟寫在 `desk-notifier` repo 的 `docs/stage3-mail2000-acceptance.md`。
 
+電子郵件插件要用真的 Gmail 驗收，步驟寫在這個 repo 的 `docs/email-plugin-acceptance.md`。
+
 GitLab、Jira、GitHub 插件要用真的服務驗收，步驟寫在這個 repo 的 `docs/service-plugins-acceptance.md`。
 
 ## 套件
 
-Mattermost 插件沒有用任何套件。表情代碼的對照表 `src/Mattermost/Rules/emoji.tsv` 是從 emoji-datasource 16.0.0 的資料產生的（MIT 授權，授權全文在檔案開頭），只用名稱和碼點，沒有用圖片。Mail2000 插件用 MailKit 連 IMAP（讀信箱的標準通訊協定），MailKit 會一起打進插件檔。Jira 插件用 MimeKit.Core 讀 Jira 轉好的 HTML，也會一起打進插件檔。GitLab 和 GitHub 插件沒有用任何套件。
+Mattermost 插件沒有用任何套件。表情代碼的對照表 `src/Mattermost/Rules/emoji.tsv` 是從 emoji-datasource 16.0.0 的資料產生的（MIT 授權，授權全文在檔案開頭），只用名稱和碼點，沒有用圖片。Mail2000 和電子郵件插件用 MailKit 連 IMAP（讀信箱的標準通訊協定），MailKit 會一起打進插件檔。Jira 插件用 MimeKit.Core 讀 Jira 轉好的 HTML，也會一起打進插件檔。GitLab 和 GitHub 插件沒有用任何套件。

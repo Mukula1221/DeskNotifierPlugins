@@ -43,10 +43,10 @@
 - Produces: `record MailLogin(string Host, int Port, string Name, string Password)`
 - Produces: `public abstract class MailPlugin : PollingNotifierPlugin`，建構式 `(Func<int, IMailServer> connect, TimeProvider time)`，要改寫 `MailLogin LoginOf(FieldValues)`、`MailSettings SettingsOf(FieldValues)`，可以改寫 `string SignInRefused(FieldValues)`（預設「帳號或密碼錯誤」）
 
-- [ ] 搬檔案，改 namespace 和 `using`，改兩個 `.csproj` 的 `Compile Include`
-- [ ] 把 `Mail2000Plugin` 裡除了 `Info`、`Fields` 以外的搬進 `MailPlugin`
-- [ ] 跑 Mail2000 和 Jira 的測試。Expected: Mail2000 311 個、Jira 全部通過，測試檔的 diff 只有 `using` 和 namespace
-- [ ] Commit `refactor: 收信的程式搬到 src/Shared/Mail，Mail2000 行為不變`
+- [x] 搬檔案，改 namespace 和 `using`，改兩個 `.csproj` 的 `Compile Include`
+- [x] 把 `Mail2000Plugin` 裡除了 `Info`、`Fields` 以外的搬進 `MailPlugin`
+- [x] 跑 Mail2000 和 Jira 的測試。Expected: Mail2000 311 個、Jira 全部通過，測試檔的 diff 只有 `using` 和 namespace
+- [x] Commit `refactor: 收信的程式搬到 src/Shared/Mail，Mail2000 行為不變`
 
 ### Task 2: 電子郵件插件，先能收信
 
@@ -61,7 +61,7 @@
 - Produces: `FolderRole.Virtual`（`\All`、`\Flagged`、`\Important`）、`MailSummary.GmailId`（`ulong?`）、`MailSettings.OpenUriOf`（`Func<MailSummary, bool, Uri>?`，第二個參數是不是垃圾郵件）
 - Produces: `MailHost.Parse(string) → (string Host, int Port)?`
 
-- [ ] 測試先寫：
+- [x] 測試先寫：
   - 欄位順序、種類、預設值和顯示條件照設計「設定畫面」
   - 四種服務連到的主機、port、登入用的名稱。iCloud 的 `ming@icloud.com` 送 `ming`，`ming@example.com` 照原樣。`abcd efgh ijkl mnop` 送 `abcdefghijklmnop`
   - 換服務之後讀不到另一家的密碼
@@ -72,9 +72,9 @@
   - `[Gmail]`、`[Google Mail]` 底下的都不查也不在清單上，包含沒有標記號的
   - `Sent Messages`、`Deleted Messages`、`Bulk`、`Draft` 在這個插件算系統資料夾，在 Mail2000 插件不算
   - 各家登入失敗的文字
-- [ ] 跑測試，確認因為還沒有程式而失敗
-- [ ] 寫程式到全部通過，Mail2000 的測試也要過
-- [ ] Commit `feat: 電子郵件插件，Gmail、iCloud、Yahoo 和其他 IMAP 信箱`
+- [x] 跑測試，確認因為還沒有程式而失敗
+- [x] 寫程式到全部通過，Mail2000 的測試也要過
+- [x] Commit `feat: 電子郵件插件，Gmail、iCloud、Yahoo 和其他 IMAP 信箱`
 
 ### Task 3: Gmail 的分頁
 
@@ -86,9 +86,9 @@
 - Produces: `MailSettings.SkippedTabs`（`IReadOnlyList<string>`，例如 `promotions`）
 - Produces: `IMailServer.FindInTabsAsync(string folder, IReadOnlyCollection<uint> uids, IReadOnlyList<string> tabs, CancellationToken ct) → Task<IReadOnlySet<uint>?>`，主機拒絕時是 null
 
-- [ ] 測試先寫：勾選的分頁不跳、其他的和不在分頁裡的跳一次。在兩個分頁時勾一個就不跳。同一封在標籤裡也不跳，這一輪和下一輪都是，標籤排在 `INBOX` 前面也是。一個都沒勾、沒有新信時沒有問主機。主機拒絕時全部跳，寫一行 log
-- [ ] 確認失敗，寫程式，確認通過
-- [ ] Commit `feat: Gmail 不用跳通知的分頁`
+- [x] 測試先寫：勾選的分頁不跳、其他的和不在分頁裡的跳一次。在兩個分頁時勾一個就不跳。同一封在標籤裡也不跳，這一輪和下一輪都是，標籤排在 `INBOX` 前面也是。一個都沒勾、沒有新信時沒有問主機。主機拒絕時全部跳，寫一行 log
+- [x] 確認失敗，寫程式，確認通過
+- [x] Commit `feat: Gmail 不用跳通知的分頁`
 
 ### Task 4: 垃圾郵件
 
@@ -99,7 +99,7 @@
 **Interfaces:**
 - Produces: `MailSettings.IncludesJunk`（`bool`）、`FolderSelection.Junk(all, rules)`、`RuleContext.IsJunk`、`MailNotifications.Create(id, mail, openUri, isJunk = false)`、`MailContent.Create(…, isJunk = false)`
 
-- [ ] 測試先寫：
+- [x] 測試先寫：
   - 關著時沒有查那個資料夾。打開後跳一則，主旨是 `[垃圾郵件] 您的包裹無法投遞`，種類是 `("封", "垃圾郵件")`
   - 剛打開時，一小時以前收到的都不跳
   - 寄件人是自己、寄出時間寫成一年前的也跳
@@ -107,8 +107,8 @@
   - 附件有檔名和大小，`Reference` 是 null
   - 主機沒有標記號時，照名稱找得到
   - 關掉開關後，原本的垃圾郵件通知標成已讀
-- [ ] 確認失敗，寫程式，確認通過
-- [ ] Commit `feat: 垃圾郵件也要通知`
+- [x] 確認失敗，寫程式，確認通過
+- [x] Commit `feat: 垃圾郵件也要通知`
 
 ### Task 5: 一個指令把信移到垃圾桶
 
@@ -123,7 +123,7 @@
 
 做法：下指令之前把 `Attempt` 存檔，收到結果才清掉。`Attempt` 還在代表不知道搬了沒有，下次先到目的地用 Message-ID 找。使用者換方向時 `Attempt` 不能丟，不然信會留在垃圾桶。
 
-- [ ] 測試先寫：
+- [x] 測試先寫：
   - 300 封在同一個資料夾：`MoveAsync` 呼叫 1 次。兩個資料夾 2 次。復原也是
   - 在下指令之前、之後斷線，兩個方向都試：下一輪做完，信只有一份，位置對
   - 下完指令斷線，接著按復原：信回到原本的資料夾，通知還在追蹤
@@ -132,8 +132,8 @@
   - `MoveWay.None`：不搬，寫一行 log。`MoveWay.Copy`：和原本一樣
   - 舊的存檔讀得懂，新的寫出去再讀回來一樣
   - 假的 Gmail 主機（真的協定）：刪除、復原、再刪一次，標籤都在，沒有多跳通知，沒有收到 `\Deleted` 和 `EXPUNGE`。1,000 封編號不連續時只有 1 個 `UID MOVE`
-- [ ] 確認失敗，寫程式，確認通過，Mail2000 的測試也要過
-- [ ] Commit `feat: 刪除通知時把信移到垃圾桶，同一個資料夾只送一個指令`
+- [x] 確認失敗，寫程式，確認通過，Mail2000 的測試也要過
+- [x] Commit `feat: 刪除通知時把信移到垃圾桶，同一個資料夾只送一個指令`
 
 ### Task 6: 文件、整個走一遍、試用的檔案
 
@@ -143,8 +143,8 @@
 - Modify: `../desk-notifier/README.md`（開 `feature/email-plugin` 分支）
 - Test: `tests/Email.Tests/EmailPluginTests.cs`
 
-- [ ] `PluginContractChecks` 全部通過，包含密碼不會寫進 log。`preview.json` 的範例和真的通知一樣
-- [ ] 改文件：兩個 README、CI 多打包一個、驗收步驟照設計
-- [ ] 全部測試、`check-advisories`、打包 `Email-0.1.0.dnplugin`
-- [ ] 對照 `git diff main` 整個檢查一遍
-- [ ] Commit `docs: 電子郵件插件的說明和驗收步驟`
+- [x] `PluginContractChecks` 全部通過，包含密碼不會寫進 log。`preview.json` 的範例和真的通知一樣
+- [x] 改文件：兩個 README、CI 多打包一個、驗收步驟照設計
+- [x] 全部測試、`check-advisories`、打包 `Email-0.1.0.dnplugin`
+- [x] 對照 `git diff main` 整個檢查一遍
+- [x] Commit `docs: 電子郵件插件的說明和驗收步驟`
