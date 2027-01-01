@@ -1,6 +1,7 @@
 using DeskKit.Forms;
 using DeskNotifier.Plugins.Mail;
 using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.SignIn;
 
 namespace DeskNotifier.Plugins.Email.Services;
 
@@ -23,7 +24,7 @@ internal abstract class AppPasswordService(string key, string label) : MailServi
     private string PasswordKey => Key + "Password";
 
     public override MailLogin LoginOf(string account, FieldValues values) =>
-        new(Host, ImapMailServer.DefaultPort, SignInName(account), WithoutSpaces(values.Secret(PasswordKey) ?? ""));
+        new(Host, ImapMailServer.DefaultPort, SignInName(account), new PasswordCredential(WithoutSpaces(values.Secret(PasswordKey) ?? "")));
 
     public override Uri WebOf(FieldValues values) => Web;
 

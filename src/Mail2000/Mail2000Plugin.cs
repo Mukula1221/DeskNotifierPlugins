@@ -1,6 +1,7 @@
 using DeskKit.Forms;
 using DeskNotifier.Plugins.Mail;
 using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.SignIn;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mail2000;
@@ -41,7 +42,7 @@ public sealed class Mail2000Plugin : MailPlugin
 
     // 信箱的主機和網頁是同一台，IMAP 固定用 993
     private protected override MailLogin LoginOf(FieldValues values) =>
-        new(values.Url("server").Host, ImapMailServer.DefaultPort, values.Text("account"), values.Secret("password") ?? "");
+        new(values.Url("server").Host, ImapMailServer.DefaultPort, values.Text("account"), new PasswordCredential(values.Secret("password") ?? ""));
 
     private protected override MailSettings SettingsOf(FieldValues values) =>
         new(values.Text("account"), values.List(SkipFoldersKey), values.Url("server"));

@@ -1,5 +1,6 @@
 using DeskNotifier.Plugins.Mail.Imap;
 using DeskNotifier.Plugins.Mail.Rules;
+using DeskNotifier.Plugins.Mail.SignIn;
 
 namespace DeskNotifier.Plugins.Mail.Tests;
 
@@ -352,9 +353,9 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
         lock (_failures) _failures[method] = error;
     }
 
-    public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
+    public async Task SignInAsync(string host, string account, MailCredential credential, CancellationToken ct)
     {
-        SignedInWith = (host, account, password);
+        SignedInWith = (host, account, (credential as PasswordCredential)?.Password ?? "");
         await EnterAsync("SignIn", host, ct);
     }
 

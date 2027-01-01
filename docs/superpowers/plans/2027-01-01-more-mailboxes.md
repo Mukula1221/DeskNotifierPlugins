@@ -60,10 +60,10 @@
 - Produces: `abstract class MailCredential { Task SignInAsync(ImapClient client, string account, CancellationToken ct) }`，`PasswordCredential(string password)`、`TokenCredential(string token)`
 - Produces: `record MailLogin(string Host, int Port, string Name, MailCredential Credential)`、`IMailServer.SignInAsync(string host, string account, MailCredential credential, CancellationToken ct)`
 
-- [ ] 測試先寫：通行碼用 `XOAUTH2` 送出，內容是 `user=帳號^Aauth=Bearer 通行碼^A^A`，沒有送 `LOGIN`。被拒絕時只送一次，轉成 `PluginSignInException`。主機不收密碼（`LOGINDISABLED`）時照樣登入。`MailLogin` 和兩種登入方式的 `ToString()` 都沒有密碼和通行碼
-- [ ] 確認失敗，寫程式，確認通過
-- [ ] 跑 `Email.Tests`、`Mail2000.Tests`。Expected: 原本的全部通過
-- [ ] Commit `feat: 收信可以用通行碼登入`
+- [x] 測試先寫：通行碼用 `XOAUTH2` 送出，內容是 `user=帳號^Aauth=Bearer 通行碼^A^A`，沒有送 `LOGIN`。被拒絕時只送一次，轉成 `PluginSignInException`。主機不收密碼（`LOGINDISABLED`）時照樣登入。`MailLogin` 和兩種登入方式的 `ToString()` 都沒有密碼和通行碼
+- [x] 確認失敗，寫程式，確認通過
+- [x] 跑 `Email.Tests`、`Mail2000.Tests`。Expected: 原本的全部通過
+- [x] Commit `feat: 收信可以用通行碼登入`
 
 ### Task 3: DeskKit 的瀏覽器登入
 

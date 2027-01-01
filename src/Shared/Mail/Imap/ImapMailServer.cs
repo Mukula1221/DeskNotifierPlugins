@@ -1,6 +1,7 @@
 using System.Net.Security;
 using System.Text;
 using DeskNotifier.Plugins.Mail.Rules;
+using DeskNotifier.Plugins.Mail.SignIn;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Search;
@@ -62,13 +63,10 @@ internal sealed class ImapMailServer : IMailServer
 
     private bool IsGmail => _client.Capabilities.Contains(ImapCapability.GMailExt1);
 
-    public async Task SignInAsync(string host, string account, string password, CancellationToken ct)
+    public async Task SignInAsync(string host, string account, MailCredential credential, CancellationToken ct)
     {
         await _client.ConnectAsync(host, _port, SecureSocketOptions.SslOnConnect, ct);
-
-        // MailKit 用 SASL 登入失敗後，會自動改用 LOGIN 再送一次密碼，可能讓帳號被鎖住。清掉 SASL 就只會送一次
-        _client.AuthenticationMechanisms.Clear();
-        await _client.AuthenticateAsync(account, password, ct);
+        await credential.SignInAsync(_client, account, ct);
     }
 
     public async Task<IReadOnlyList<MailFolder>> ListFoldersAsync(CancellationToken ct)

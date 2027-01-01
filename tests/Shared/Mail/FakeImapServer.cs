@@ -206,6 +206,15 @@ internal sealed class FakeImapServer : IDisposable
     // 不收 LOGIN 指令，要用 AUTHENTICATE。回給對方的原因放在這裡
     public string? LoginRefusal { get; set; }
 
+    // 只收通行碼，不收密碼，像 Outlook
+    public bool LacksPasswordSignIn { get; set; }
+
+    // 收的通行碼
+    public string? Token { get; set; }
+
+    // 用通行碼登入時送來的內容，解開 base64 之後的
+    public string? TokenMessage { get; private set; }
+
     public int SignInAttempts => Commands.Count(c => c.StartsWith("LOGIN ") || c.StartsWith("AUTHENTICATE "));
 
     public FakeFolder AddFolder(string name, params string[] attributes)
@@ -290,7 +299,14 @@ internal sealed class FakeImapServer : IDisposable
             return [plain.EndsWith('\0' + Password, StringComparison.Ordinal) ? $"{tag} OK done" : $"{tag} NO refused"];
         }
 
-        if (command.StartsWith("AUTHENTICATE "))        {
+        if (command.StartsWith("AUTHENTICATE XOAUTH2 ", StringComparison.Ordinal))
+        {
+            TokenMessage = Encoding.UTF8.GetString(Convert.FromBase64String(command.Split(' ')[2]));
+            return [Token is not null && TokenMessage.EndsWith($"auth=Bearer {Token}\u0001\u0001", StringComparison.Ordinal) ? $"{tag} OK done" : $"{tag} NO AUTHENTICATE failed."];
+        }
+
+        if (command.StartsWith("AUTHENTICATE "))
+        {
             await writer.WriteLineAsync("+ VXNlcm5hbWU6");
             await reader.ReadLineAsync();
             await writer.WriteLineAsync("+ UGFzc3dvcmQ6");
@@ -326,7 +342,8 @@ internal sealed class FakeImapServer : IDisposable
         };
     }
 
-    private string Capabilities => "IMAP4rev1 AUTH=LOGIN AUTH=PLAIN LITERAL+ NAMESPACE SPECIAL-USE" + (IsGmail ? " X-GM-EXT-1 UNSELECT UIDPLUS" + (LacksMove ? "" : " MOVE") : "");
+    // 真的 Outlook 主機登入前列出來的（2027-01-01 問到的）
+    private string Capabilities => LacksPasswordSignIn ? "IMAP4 IMAP4rev1 AUTH=XOAUTH2 LOGINDISABLED SASL-IR UIDPLUS MOVE ID UNSELECT CHILDREN IDLE NAMESPACE LITERAL+" : "IMAP4rev1 AUTH=LOGIN AUTH=PLAIN LITERAL+ NAMESPACE SPECIAL-USE" + (IsGmail ? " X-GM-EXT-1 UNSELECT UIDPLUS" + (LacksMove ? "" : " MOVE") : "");
 
     private string SharedNamespace() => SharedPrefix is null ? "NIL" : $"((\"{SharedPrefix}\" \"{Separator}\"))";
 

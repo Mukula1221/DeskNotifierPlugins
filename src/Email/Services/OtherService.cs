@@ -1,5 +1,6 @@
 using DeskKit.Forms;
 using DeskNotifier.Plugins.Mail;
+using DeskNotifier.Plugins.Mail.SignIn;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Email.Services;
@@ -27,7 +28,7 @@ internal sealed class OtherService() : MailService("other", "其他")
     {
         var (host, port) = MailHost.Parse(values.Text(HostKey)) ?? throw new PluginSignInException("請填收信主機，例如 imap.example.com");
         if (MailHost.IsOutlook(host)) throw new PluginSignInException("還不支援 Outlook.com 和 Microsoft 365");
-        return new MailLogin(host, port, account, values.Secret(PasswordKey) ?? "");
+        return new MailLogin(host, port, account, new PasswordCredential(values.Secret(PasswordKey) ?? ""));
     }
 
     public override Uri WebOf(FieldValues values) => values.Text(WebKey).Length > 0 ? values.Url(WebKey) : NoWebsite;

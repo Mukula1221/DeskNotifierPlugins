@@ -1,4 +1,5 @@
 using DeskNotifier.Plugins.Mail.Rules;
+using DeskNotifier.Plugins.Mail.SignIn;
 
 namespace DeskNotifier.Plugins.Mail.Imap;
 
@@ -8,7 +9,7 @@ namespace DeskNotifier.Plugins.Mail.Imap;
 /// </summary>
 internal interface IMailServer : IDisposable
 {
-    Task SignInAsync(string host, string account, string password, CancellationToken ct);
+    Task SignInAsync(string host, string account, MailCredential credential, CancellationToken ct);
 
     Task<IReadOnlyList<MailFolder>> ListFoldersAsync(CancellationToken ct);
 

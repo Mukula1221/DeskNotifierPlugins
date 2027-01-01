@@ -1,12 +1,13 @@
 using DeskKit.Forms;
 using DeskNotifier.Plugins.Mail.Imap;
 using DeskNotifier.Plugins.Mail.Rules;
+using DeskNotifier.Plugins.Mail.SignIn;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Mail;
 
 /// <summary>連到哪個信箱主機、用什麼登入。</summary>
-internal sealed record MailLogin(string Host, int Port, string Name, string Password);
+internal sealed record MailLogin(string Host, int Port, string Name, MailCredential Credential);
 
 /// <summary>
 /// 收信的插件共同的部分：登入、斷線重連、查新信、同步已讀和刪除、載入資料夾清單、下載附件。
@@ -125,7 +126,7 @@ public abstract class MailPlugin : PollingNotifierPlugin
             request.Log("登入信箱");
             try
             {
-                await server.SignInAsync(login.Host, login.Name, login.Password, ct);
+                await server.SignInAsync(login.Host, login.Name, login.Credential, ct);
             }
             catch
             {
@@ -161,7 +162,7 @@ public abstract class MailPlugin : PollingNotifierPlugin
         using var server = _connect(login.Port);
         try
         {
-            await server.SignInAsync(login.Host, login.Name, login.Password, ct);
+            await server.SignInAsync(login.Host, login.Name, login.Credential, ct);
             var result = await work(server);
             await server.SignOutAsync(ct);
             return result;
