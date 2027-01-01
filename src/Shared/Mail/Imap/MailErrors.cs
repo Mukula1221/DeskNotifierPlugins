@@ -26,6 +26,13 @@ internal static class MailErrors
         _ => null,
     };
 
+    /// <summary>收件夾打不開時，畫面上的原因。</summary>
+    public static string InboxRefused(Exception error) =>
+        // Outlook 沒有打開 IMAP 時登入照樣成功，打開收件夾才這樣回
+        error.InnerException is ImapCommandException refused && refused.ResponseText?.Contains("authenticated but not connected", StringComparison.OrdinalIgnoreCase) == true
+            ? "登入成功，但是主機打不開信箱，請確認登入的帳號和填的一樣，而且信箱打開了 IMAP"
+            : "登入成功，但是收件夾打不開";
+
     private static PluginUnreachableException Unreachable(Exception error) =>
         new(Reasons.CannotConnect, error);
 }

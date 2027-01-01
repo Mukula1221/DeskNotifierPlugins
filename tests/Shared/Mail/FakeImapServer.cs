@@ -212,6 +212,9 @@ internal sealed class FakeImapServer : IDisposable
     // 收的通行碼
     public string? Token { get; set; }
 
+    // 收了登入，之後的指令都拒絕。Outlook 沒有打開 IMAP，或登入的是別的帳號時會這樣
+    public bool HasNoMailbox { get; set; }
+
     // 用通行碼登入時送來的內容，解開 base64 之後的
     public string? TokenMessage { get; private set; }
 
@@ -315,6 +318,8 @@ internal sealed class FakeImapServer : IDisposable
         }
 
         var words = Tokenize(command);
+        if (HasNoMailbox && words[0] != "CAPABILITY") return [$"{tag} BAD User is authenticated but not connected."];
+
         return words[0] switch
         {
             "LOGIN" when LoginRefusal is not null => [$"{tag} NO {LoginRefusal}"],

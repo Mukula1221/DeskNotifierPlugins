@@ -260,7 +260,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
 
     private static void ThrowIfInbox(MailFolder folder, FolderUnavailableException error)
     {
-        if (folder.Role == FolderRole.Inbox) throw new PluginUnreachableException("登入成功，但是收件夾打不開", error);
+        if (folder.Role == FolderRole.Inbox) throw new PluginUnreachableException(MailErrors.InboxRefused(error), error);
     }
 
     private async Task<(List<TrackedMail> Kept, List<string> ReadElsewhere, List<string> DeletedElsewhere)> CheckTrackedAsync(
