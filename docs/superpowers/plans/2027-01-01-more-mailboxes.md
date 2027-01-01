@@ -78,18 +78,18 @@
 - Produces: `class SignInTokens { string AccessToken; string? RefreshToken; DateTimeOffset ExpiresAt; }`
 - Produces: `class SignInException { SignInFailure Failure; string? Code; string? Description; }`，`enum SignInFailure { Declined, TimedOut, Expired, Network, Refused }`
 
-- [ ] 測試先寫：
+- [x] 測試先寫：
   - 成功：打開的網址有 `response_type=code`、`state`、`code_challenge_method=S256`、`login_hint`，原本的 query 留著。換登入資料時送的 `code_verifier` 對得上 `code_challenge`，`redirect_uri` 一樣。到期時間從現在算
   - 不同意是 `Declined`，5 分鐘是 `TimedOut`，取消丟 `OperationCanceledException`。每一種之後 port 都關了
   - `state` 不對、`/favicon.ico`、佔著不說話的連線、亂送的內容：繼續等，之後登入照樣成功
-  - 換登入資料時：400 是 `Refused`，500 和連不上是 `Network`，不是 JSON 或不是 `Bearer` 是 `Refused`
+  - 換登入資料時：400 是 `Refused`，500 和連不上是 `Network`。不是 JSON 也是 `Network`，因為多半是公司的 proxy 擋住了。不是 `Bearer` 是 `Refused`
   - 換新：沒有給新的長期登入資料時留著舊的，`invalid_grant` 是 `Expired`，503 是 `Network`
   - 網址不是 https 丟 `ArgumentException`
   - `ToString()` 和例外訊息沒有通行碼、代碼和長期登入資料
-- [ ] 確認失敗，寫程式，確認通過
-- [ ] README 加一段和可以編譯的範例，CHANGELOG 加 0.13.0
-- [ ] 跑 `DeskKit.Core.Tests`、`Architecture.Tests`。Expected: 全部通過
-- [ ] Commit `feat: 用瀏覽器登入別的服務`
+- [x] 確認失敗，寫程式，確認通過
+- [x] README 加一段和可以編譯的範例，CHANGELOG 加 0.13.0
+- [x] 跑 `DeskKit.Core.Tests`、`Architecture.Tests`。Expected: 全部通過
+- [x] Commit `feat: 用瀏覽器登入別的服務`
 
 ### Task 4: 用真的 Outlook 確認（關卡）
 
@@ -99,9 +99,9 @@
 **Interfaces:**
 - Consumes: `BrowserSignIn`（Task 3）、`TokenCredential`、`ImapMailServer`、`MailPoller`、`MailMover`（直接用插件的程式）
 
-- [ ] 小工具只問程式編號和帳號。打開瀏覽器登入，再用插件的程式列資料夾、查信、讀內容。使用者同意才做移信：自己寄的一封測試信移到「刪除的郵件」再移回來
-- [ ] 結果檔寫：登入資料有幾個 bytes、幾秒到期、換新成功沒有、主機支援的功能、系統資料夾的名稱和記號、移信花多久。不寫帳號、自建資料夾的名稱、主旨和內容
-- [ ] 用假主機跑一次自我測試
+- [x] 小工具只問程式編號和帳號。打開瀏覽器登入，再用插件的程式列資料夾、查信、讀內容。使用者同意才做移信：自己寄的一封測試信移到「刪除的郵件」再移回來
+- [x] 結果檔寫：登入資料有幾個 bytes、幾秒到期、換新成功沒有、主機支援的功能、系統資料夾的名稱和記號、移信花多久。不寫帳號、自建資料夾的名稱、主旨和內容
+- [x] 用假主機跑一次自我測試
 - [ ] 使用者註冊程式，跑小工具，把結果貼回來。對照設計第 13 到 15 條，把結果寫回設計
 
 ### Task 5: 設定欄位可以用瀏覽器登入

@@ -177,9 +177,10 @@ Proton 的信在伺服器上是加密的，收信軟體要透過 Proton 的 Brid
 
 1. 0.1.0 先不推也不發布，Outlook 做完再一起發布成 1.0.0〔使用者定 1/1〕。
 2. 插件拆模組，行為不變。有 iCloud、Yahoo 帳號的話同時試。
-3. 註冊好之後，先做小工具用真的 Outlook 跑一次，確認第 13 到 15 條。結果不行就停下來，不會先改主程式。
-4. DeskKit 的瀏覽器登入、主程式、Outlook。
-5. 有付費的 Proton 帳號才做 Proton Mail。
+3. DeskKit 的瀏覽器登入，和用它做的測試小工具。
+4. 註冊好之後，用小工具接真的 Outlook 跑一次，確認第 13 到 15 條。結果不行就停下來，不會先改主程式。
+5. 主程式、Outlook。
+6. 有付費的 Proton 帳號才做 Proton Mail。
 
 ## 測試和驗收
 
@@ -216,6 +217,6 @@ Proton 的信在伺服器上是加密的，收信軟體要透過 Proton 的 Brid
 3. 名稱填 `Desk Notifier`。別人登入時看得到這個名稱。
 4. 「Supported account types」選「Any Entra ID Tenant + Personal Microsoft accounts」。選錯的話，個人的 Outlook.com 登入不了。
 5. 「Redirect URI」的種類選「Public client/native」，網址填 `http://localhost`。
-6. 按「Register」，把「Application (client) ID」那一串交給 Claude。不用產生密鑰。
+6. 按「Register」，複製「Application (client) ID」那一串，貼到測試小工具。不用產生密鑰。
 
 不要用公司的帳號註冊。註冊之後[不能搬到別的目錄](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)〔查過〕，離開公司就管不到了。
