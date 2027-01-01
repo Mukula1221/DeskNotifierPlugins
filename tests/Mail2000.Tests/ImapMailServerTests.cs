@@ -3,8 +3,8 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 using DeskNotifier.PluginSdk;
 using MailKit.Security;
 

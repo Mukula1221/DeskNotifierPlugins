@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail.Imap;
 using DeskNotifier.PluginSdk;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 internal static class MailNotifications
 {

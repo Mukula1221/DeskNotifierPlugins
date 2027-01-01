@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 using DeskNotifier.Plugins.Jira.Api;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Rules;
 using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Jira.Rules;

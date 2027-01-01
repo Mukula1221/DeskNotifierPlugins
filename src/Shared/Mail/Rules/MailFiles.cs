@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
-using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail.Imap;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 /// <summary>一封信的一個附件在哪裡。</summary>
 /// <param name="MessageId">信搬到別的資料夾時，用這個去找。沒有的話是 null。</param>

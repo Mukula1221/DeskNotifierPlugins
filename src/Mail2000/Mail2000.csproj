@@ -11,5 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/OwnVersion.cs;../Shared/Reasons.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/Mail/**/*.cs" LinkBase="Shared/Mail" />
   </ItemGroup>
 </Project>

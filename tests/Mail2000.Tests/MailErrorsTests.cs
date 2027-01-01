@@ -1,5 +1,5 @@
 using System.Net.Sockets;
-using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail.Imap;
 using DeskNotifier.PluginSdk;
 using MailKit;
 using MailKit.Net.Imap;

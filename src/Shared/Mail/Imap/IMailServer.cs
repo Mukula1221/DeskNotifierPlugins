@@ -1,6 +1,6 @@
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Rules;
 
-namespace DeskNotifier.Plugins.Mail2000.Imap;
+namespace DeskNotifier.Plugins.Mail.Imap;
 
 /// <summary>
 /// 信箱主機的動作。讀信一律用唯讀，只有 <see cref="SetSeenAsync"/>、<see cref="CopyAsync"/>、<see cref="DeleteAsync"/> 和

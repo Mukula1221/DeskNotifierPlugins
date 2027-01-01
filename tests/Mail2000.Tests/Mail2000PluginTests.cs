@@ -1,6 +1,6 @@
 using DeskKit.Forms;
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 using DeskNotifier.PluginSdk;
 using DeskNotifier.PluginSdk.Testing;
 using Microsoft.Extensions.Time.Testing;

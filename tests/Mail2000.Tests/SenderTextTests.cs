@@ -1,4 +1,4 @@
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Rules;
 
 namespace DeskNotifier.Plugins.Mail2000.Tests;
 

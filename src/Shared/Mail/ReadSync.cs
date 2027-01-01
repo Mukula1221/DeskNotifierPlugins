@@ -1,8 +1,8 @@
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 using DeskNotifier.PluginSdk;
 
-namespace DeskNotifier.Plugins.Mail2000;
+namespace DeskNotifier.Plugins.Mail;
 
 /// <summary>使用者在工具標的已讀、未讀，改信箱裡的已讀記號（已讀同步的設計「Mail2000」）。</summary>
 internal sealed class ReadSync(IMailServer server, Action<string> log)

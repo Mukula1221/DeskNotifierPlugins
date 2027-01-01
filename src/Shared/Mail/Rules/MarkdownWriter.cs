@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 [Flags]
 internal enum TextStyle

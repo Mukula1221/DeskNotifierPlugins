@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 /// <summary>
 /// 通知標題裡的寄件人，例如「王小明 &lt;wang@example.com&gt;」。使用者靠 email 認釣魚信，

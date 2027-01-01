@@ -1,8 +1,8 @@
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 using DeskNotifier.PluginSdk;
 
-namespace DeskNotifier.Plugins.Mail2000;
+namespace DeskNotifier.Plugins.Mail;
 
 internal sealed record MailSettings(string Account, IReadOnlyCollection<string> SkippedFolders, Uri OpenUri);
 

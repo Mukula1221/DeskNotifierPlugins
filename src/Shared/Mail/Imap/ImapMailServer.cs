@@ -1,6 +1,6 @@
 using System.Net.Security;
 using System.Text;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Rules;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Search;
@@ -9,10 +9,12 @@ using MimeKit;
 using MimeKit.IO.Filters;
 using MimeKit.Utils;
 
-namespace DeskNotifier.Plugins.Mail2000.Imap;
+namespace DeskNotifier.Plugins.Mail.Imap;
 
 internal sealed class ImapMailServer : IMailServer
 {
+    public const int DefaultPort = 993;
+
     // 附件一次抓多少，解碼前的
     private const int PieceBytes = 512 * 1024;
 
@@ -38,12 +40,12 @@ internal sealed class ImapMailServer : IMailServer
         Big5 = Encoding.GetEncoding("big5");
     }
 
-    public ImapMailServer() : this(993, null)
+    public ImapMailServer() : this(DefaultPort)
     {
     }
 
-    // 只給測試：換 port 和憑證檢查。certificateCheck 是 null 代表用系統預設的檢查
-    internal ImapMailServer(int port, RemoteCertificateValidationCallback? certificateCheck)
+    // certificateCheck 只給測試，null 代表用系統預設的檢查
+    public ImapMailServer(int port, RemoteCertificateValidationCallback? certificateCheck = null)
     {
         _port = port;
         if (certificateCheck is not null)

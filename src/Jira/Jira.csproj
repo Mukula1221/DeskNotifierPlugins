@@ -11,7 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/*.cs" LinkBase="Shared" />
-    <!-- Jira 給的是轉好的 HTML，用 Mail2000 插件現有的程式轉成 Markdown，不另外寫一套 Jira 語法的轉換 -->
-    <Compile Include="../Mail2000/Rules/HtmlToMarkdown.cs;../Mail2000/Rules/HtmlTree.cs;../Mail2000/Rules/MarkdownWriter.cs" LinkBase="Shared" />
+    <!-- Jira 給的是轉好的 HTML，用收信插件現有的程式轉成 Markdown，不另外寫一套 Jira 語法的轉換 -->
+    <Compile Include="../Shared/Mail/Rules/HtmlToMarkdown.cs;../Shared/Mail/Rules/HtmlTree.cs;../Shared/Mail/Rules/MarkdownWriter.cs" LinkBase="Shared" />
   </ItemGroup>
 </Project>

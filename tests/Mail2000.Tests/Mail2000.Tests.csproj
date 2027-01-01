@@ -10,6 +10,9 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- 收信的程式放在 src/Shared/Mail，和電子郵件插件共用，測試留在這裡 -->
+    <Using Include="DeskNotifier.Plugins.Mail" />
+    <Using Include="DeskNotifier.Plugins.Mail.Tests" />
     <ProjectReference Include="../../src/Mail2000/Mail2000.csproj" />
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk/DeskNotifier.PluginSdk.csproj" />
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.PluginSdk.Testing/DeskNotifier.PluginSdk.Testing.csproj" />
@@ -17,6 +20,7 @@
     <ProjectReference Include="../../../desk-notifier/src/DeskNotifier.Core/DeskNotifier.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Shared/Mail/*.cs" LinkBase="Shared/Mail" />
     <Compile Include="../Shared/PreviewSamples.cs" Link="Shared/PreviewSamples.cs" />
     <Compile Include="../Shared/ProjectVersion.cs" Link="Shared/ProjectVersion.cs" />
   </ItemGroup>

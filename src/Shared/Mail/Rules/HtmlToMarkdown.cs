@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 /// <param name="Markdown">閱讀畫面用的內文。</param>
 /// <param name="PlainText">清單那一行和系統通知用的文字，沒有 Markdown 符號，連結只留文字。</param>

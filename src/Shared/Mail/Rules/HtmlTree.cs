@@ -1,6 +1,6 @@
 using MimeKit.Text;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 internal abstract class HtmlNode;
 

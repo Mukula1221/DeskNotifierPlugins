@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 
-namespace DeskNotifier.Plugins.Mail2000;
+namespace DeskNotifier.Plugins.Mail;
 
 /// <summary>一封使用者刪除或復原過的信，現在在哪裡、要去哪裡。</summary>
 /// <param name="Mail">通知的識別碼，搬到哪裡都不變。</param>

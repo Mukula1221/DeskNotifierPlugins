@@ -1,7 +1,7 @@
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 
-namespace DeskNotifier.Plugins.Mail2000.Tests;
+namespace DeskNotifier.Plugins.Mail.Tests;
 
 /// <summary>
 /// 記憶體裡的信箱，所有連線共用。資料夾名稱用「/」分層，例如「專案/客戶A」。

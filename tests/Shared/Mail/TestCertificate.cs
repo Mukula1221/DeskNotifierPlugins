@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace DeskNotifier.Plugins.Mail2000.Tests;
+namespace DeskNotifier.Plugins.Mail.Tests;
 
 internal static class TestCertificate
 {

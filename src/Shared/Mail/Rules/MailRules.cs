@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail.Imap;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 internal enum SkipReason { Seen, Deleted, Own, TooOld, MovedOld, AlreadyNotified }
 

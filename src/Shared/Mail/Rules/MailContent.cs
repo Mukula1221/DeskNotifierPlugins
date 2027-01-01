@@ -1,8 +1,8 @@
-using DeskNotifier.Plugins.Mail2000.Imap;
+using DeskNotifier.Plugins.Mail.Imap;
 using DeskNotifier.PluginSdk;
 using MimeKit.Text;
 
-namespace DeskNotifier.Plugins.Mail2000.Rules;
+namespace DeskNotifier.Plugins.Mail.Rules;
 
 /// <param name="PlainText">清單那一行和系統通知用的文字。HTML 的信是轉換時一起產生的純文字，不是 Markdown 原文。</param>
 internal sealed record MailBody(MessageContent Content, string PlainText);

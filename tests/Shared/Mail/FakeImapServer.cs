@@ -5,7 +5,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
 
-namespace DeskNotifier.Plugins.Mail2000.Tests;
+namespace DeskNotifier.Plugins.Mail.Tests;
 
 internal sealed record FakeMail(
     uint Uid,

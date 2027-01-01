@@ -1,8 +1,8 @@
-using DeskNotifier.Plugins.Mail2000.Imap;
-using DeskNotifier.Plugins.Mail2000.Rules;
+using DeskNotifier.Plugins.Mail.Imap;
+using DeskNotifier.Plugins.Mail.Rules;
 using DeskNotifier.PluginSdk;
 
-namespace DeskNotifier.Plugins.Mail2000;
+namespace DeskNotifier.Plugins.Mail;
 
 /// <summary>
 /// 使用者在工具刪除或復原通知時，把信移到資源回收筒，或移回原本的資料夾（刪除同步的設計第 3 節）。
