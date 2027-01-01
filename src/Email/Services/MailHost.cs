@@ -1,7 +1,7 @@
 using System.Globalization;
 using DeskNotifier.Plugins.Mail.Imap;
 
-namespace DeskNotifier.Plugins.Email;
+namespace DeskNotifier.Plugins.Email.Services;
 
 /// <summary>使用者填的收信主機，例如 imap.example.com 或 imap.example.com:1993。</summary>
 internal static class MailHost

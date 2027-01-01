@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="DeskNotifier.Plugins.Email.Services" />
     <Using Include="DeskNotifier.Plugins.Mail" />
     <Using Include="DeskNotifier.Plugins.Mail.Tests" />
     <ProjectReference Include="../../src/Email/Email.csproj" />

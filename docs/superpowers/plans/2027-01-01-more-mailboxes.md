@@ -44,10 +44,10 @@
 - Produces: `abstract class MailService`：`Key`、`Label`、`HostFields`、`SignInField`、`OwnFields`、`Folders`、`SignInRefused`、`LoginOf(string account, FieldValues) → MailLogin`、`WebOf(FieldValues) → Uri`、`Adjust(MailSettings, string account, FieldValues) → MailSettings`
 - Produces: `MailServices.All`、`MailServices.Of(string key)`
 
-- [ ] 現有的測試就是這一步的保護，先跑一次當對照。Expected: 103 個通過
-- [ ] 搬程式。`EmailPlugin` 只剩介紹、共同欄位和「問現在選的那一家」，沒有任何一家的名稱
-- [ ] 跑 `Email.Tests`。Expected: 103 個通過，測試檔的 diff 只有 `using`
-- [ ] Commit `refactor: 每家信箱一個檔案`
+- [x] 現有的測試就是這一步的保護，先跑一次當對照。Expected: 103 個通過
+- [x] 搬程式。`EmailPlugin` 只剩介紹、共同欄位和「問現在選的那一家」，沒有任何一家的名稱
+- [x] 跑 `Email.Tests`。Expected: 103 個通過，測試檔的 diff 只有 `using`
+- [x] Commit `refactor: 每家信箱一個檔案`
 
 ### Task 2: 密碼和通行碼兩種登入
 

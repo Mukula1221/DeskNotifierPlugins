@@ -1,7 +1,7 @@
 using System.Globalization;
 using DeskNotifier.Plugins.Mail.Imap;
 
-namespace DeskNotifier.Plugins.Email;
+namespace DeskNotifier.Plugins.Email.Services;
 
 /// <summary>Gmail 網頁版的網址。</summary>
 internal static class GmailAddress
