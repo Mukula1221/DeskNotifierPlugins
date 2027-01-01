@@ -6,7 +6,7 @@ namespace DeskNotifier.Plugins.Email.Services;
 /// <summary>使用者填的收信主機，例如 imap.example.com 或 imap.example.com:1993。</summary>
 internal static class MailHost
 {
-    // 微軟停用了密碼收信，送出去一定失敗
+    // 微軟不收密碼，送出去一定失敗，要選 Outlook 用瀏覽器登入
     private static readonly string[] OutlookHosts = ["outlook.office365.com", "imap-mail.outlook.com"];
 
     /// <returns>主機和 port，沒寫 port 就是 993。看不懂是 null。</returns>

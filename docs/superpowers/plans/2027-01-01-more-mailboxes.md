@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 三個 repo 都在 feature 分支做，不推、不合併、不發布。deskkit 用 `feature/browser-sign-in`，另外兩個用現在的 `feature/email-plugin`。
-- Task 4 是關卡：用真的 Outlook 測過才做 Task 5 之後的。測不過就停下來，主程式不動。
+- 沒有真的 Outlook 可以測，Task 4 的小工具做好就往下做，不等結果〔使用者定 1/1〕。
 - 不做 Proton Mail，也不為它預留程式。
 - DeskKit 的程式、文件和測試不提 Desk Notifier、微軟、信箱（`CONTRIBUTING.md` 的規則）。
 - 不加新的套件。
@@ -102,7 +102,7 @@
 - [x] 小工具只問程式編號和帳號。打開瀏覽器登入，再用插件的程式列資料夾、查信、讀內容。使用者同意才做移信：自己寄的一封測試信移到「刪除的郵件」再移回來
 - [x] 結果檔寫：登入資料有幾個 bytes、幾秒到期、換新成功沒有、主機支援的功能、系統資料夾的名稱和記號、移信花多久。不寫帳號、自建資料夾的名稱、主旨和內容
 - [x] 用假主機跑一次自我測試
-- [ ] 使用者註冊程式，跑小工具，把結果貼回來。對照設計第 13 到 15 條，把結果寫回設計
+- [ ] 有 Outlook 帳號的人跑小工具，把結果寫回設計（跳過，不擋後面的）
 
 ### Task 5: 設定欄位可以用瀏覽器登入
 
@@ -111,9 +111,9 @@
 - Produces: `SettingField.SignIn`（`FieldSignIn?`：兩個網址、程式編號、權限、服務名稱），`Kind` 是 `Secret` 才有用。`FieldChoice.Website`（`Uri?`）
 - Produces: `FormModel` 多一個 `signIn` 參數：`Func<string, CancellationToken, Task<string>>`，回傳要當成密碼存起來的登入資料
 
-- [ ] 測試先寫：按鈕的四種狀態照設計「設定畫面」，登入好之後 `TypedSecrets` 有那一格，改了帳號之後要重新登入，離開畫面會取消
-- [ ] 寫程式，三種外觀、深淺色各拍一張看過
-- [ ] Commit `feat: 設定欄位可以用瀏覽器登入`
+- [x] 測試先寫：按鈕的四種狀態照設計「設定畫面」，登入好之後 `TypedSecrets` 有那一格，改了帳號之後要重新登入，離開畫面會取消
+- [x] 寫程式，三種外觀、深淺色各拍一張看過
+- [x] Commit `feat: 設定欄位可以用瀏覽器登入`
 
 ### Task 6: 主程式保管登入資料
 
@@ -121,19 +121,19 @@
 
 - Produces: 訊息 `SecretsChanged(long RunId, IReadOnlyDictionary<string, string> Secrets)`，插件讀 `Values.Secret(key)` 拿到的一律是最新的通行碼
 
-- [ ] 測試先寫：插件只拿到通行碼。到期前 5 分鐘換新再交一次。換不到時是「需要重新登入」，網路斷掉時照現在的規則重試。睡醒先換新再連線。匯出檔和 log 都沒有登入資料。太長時分段存，刪除連線時每一段都刪掉。選項有網址時清單上方有「打開網頁」
-- [ ] 確認失敗，寫程式，確認通過
-- [ ] Commit `feat: 插件可以用瀏覽器登入`
+- [x] 測試先寫：插件只拿到通行碼。到期前 5 分鐘換新再交一次。換不到時是「需要重新登入」，網路斷掉時照現在的規則重試。睡醒先換新再連線。匯出檔和 log 都沒有登入資料。太長時分段存，刪除連線時每一段都刪掉。選項有網址時清單上方有「打開網頁」
+- [x] 確認失敗，寫程式，確認通過
+- [x] Commit `feat: 插件可以用瀏覽器登入`
 
 ### Task 7: Outlook
 
 **Files:** `src/Email/Services/OutlookService.cs`、`src/Email/EmailPlugin.cs`、`tests/Email.Tests/OutlookTests.cs`
 
-- [ ] 測試先寫：假主機裝成 Outlook（只收通行碼、有 `MOVE`、資料夾照 Task 4 看到的）。收信、移信、垃圾郵件、登入失敗的說明、「其他」填 Outlook 主機時的說明
-- [ ] 確認失敗，寫程式，確認通過
-- [ ] Commit `feat: Outlook`
+- [x] 測試先寫：假主機裝成 Outlook（只收通行碼、有 `MOVE`、資料夾照 Task 4 看到的）。收信、移信、垃圾郵件、登入失敗的說明、「其他」填 Outlook 主機時的說明
+- [x] 確認失敗，寫程式，確認通過
+- [x] Commit `feat: Outlook`
 
 ### Task 8: 文件、版本、打包
 
-- [ ] `README.md`、`CHANGELOG.md`、`preview.json`、`writing-plugins.md`、`SECURITY.md`、驗收步驟
-- [ ] 三個 repo 的測試全部跑過，打包試用版給使用者
+- [x] `README.md`、`CHANGELOG.md`、`preview.json`、`writing-plugins.md`、`SECURITY.md`、驗收步驟
+- [x] 三個 repo 的測試全部跑過，打包試用版給使用者

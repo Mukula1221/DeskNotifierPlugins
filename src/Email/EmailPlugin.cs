@@ -6,10 +6,10 @@ using DeskNotifier.PluginSdk;
 
 namespace DeskNotifier.Plugins.Email;
 
-/// <summary>Gmail、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知。各家不一樣的地方在 <see cref="MailService"/>。</summary>
+/// <summary>Gmail、Outlook、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知。各家不一樣的地方在 <see cref="MailService"/>。</summary>
 public sealed class EmailPlugin : MailPlugin
 {
-    private const string AccountKey = "account";
+    internal const string AccountKey = "account";
     private const string JunkKey = "junk";
 
     /// <summary>主程式建立插件時不會給參數，所以一定要有這一個。</summary>
@@ -24,8 +24,8 @@ public sealed class EmailPlugin : MailPlugin
 
     /// <inheritdoc />
     public override PluginInfo Info { get; } = new(
-        "email", "電子郵件", "Gmail、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知。",
-        OwnVersion.Of(typeof(EmailPlugin)), new Version(1, 9, 0), "M3 13h5l2 3h4l2-3h5M3 13l3-8h12l3 8v6H3z", "#0F766E");
+        "email", "電子郵件", "Gmail、Outlook、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知。",
+        OwnVersion.Of(typeof(EmailPlugin)), new Version(1, 11, 0), "M3 13h5l2 3h4l2-3h5M3 13l3-8h12l3 8v6H3z", "#0F766E");
 
     /// <inheritdoc />
     public override IReadOnlyList<SettingField> Fields { get; } =
@@ -33,7 +33,7 @@ public sealed class EmailPlugin : MailPlugin
         new(MailService.ServiceKey, "信箱服務", FieldKind.Choice)
         {
             IsRequired = true, Default = MailServices.All[0].Key,
-            Choices = [.. MailServices.All.Select(s => new FieldChoice(s.Key, s.Label))],
+            Choices = [.. MailServices.All.Select(s => new FieldChoice(s.Key, s.Label) { Website = s.Website })],
         },
         .. MailServices.All.SelectMany(s => s.HostFields),
         new(AccountKey, "帳號", FieldKind.Text) { IsRequired = true, IsIdentity = true },
@@ -55,7 +55,7 @@ public sealed class EmailPlugin : MailPlugin
     private protected override MailSettings SettingsOf(FieldValues values)
     {
         var (service, account) = (ServiceOf(values), AccountOf(values));
-        var settings = new MailSettings(account, values.List(SkipFoldersKey), service.WebOf(values)) { Folders = service.Folders, IncludesJunk = values.Toggle(JunkKey) };
+        var settings = new MailSettings(account, values.List(SkipFoldersKey), service.WebOf(account, values)) { Folders = service.Folders, IncludesJunk = values.Toggle(JunkKey) };
         return service.Adjust(settings, account, values);
     }
 

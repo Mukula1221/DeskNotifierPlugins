@@ -6,7 +6,7 @@
   "setup": [
     "Gmail、Yahoo：應用程式密碼，有些 Yahoo 帳號不能產生",
     "iCloud：App 專用密碼",
-    "其他信箱：收信主機、帳號和密碼",
-    "Outlook.com 和 Microsoft 365 還不支援"
+    "Outlook：在微軟註冊拿到的程式編號，並在網頁版打開 IMAP",
+    "其他信箱：收信主機、帳號和密碼"
   ]
 }

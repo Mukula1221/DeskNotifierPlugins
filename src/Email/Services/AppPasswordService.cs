@@ -26,7 +26,9 @@ internal abstract class AppPasswordService(string key, string label) : MailServi
     public override MailLogin LoginOf(string account, FieldValues values) =>
         new(Host, ImapMailServer.DefaultPort, SignInName(account), new PasswordCredential(WithoutSpaces(values.Secret(PasswordKey) ?? "")));
 
-    public override Uri WebOf(FieldValues values) => Web;
+    public override Uri? Website => Web;
+
+    public override Uri WebOf(string account, FieldValues values) => Web;
 
     /// <summary>登入時送出去的名稱。</summary>
     protected virtual string SignInName(string account) => account;

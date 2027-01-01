@@ -17,6 +17,7 @@ public class EmailPluginTests
     [InlineData("gmail", "信箱服務|帳號|應用程式密碼|多久查一次|不用跳通知的分頁|不用跳通知的資料夾|垃圾郵件也要通知|已讀狀態同步到信箱|刪除通知時把信移到垃圾桶")]
     [InlineData("icloud", "信箱服務|帳號|App 專用密碼|多久查一次|不用跳通知的資料夾|垃圾郵件也要通知|已讀狀態同步到信箱|刪除通知時把信移到垃圾桶")]
     [InlineData("yahoo", "信箱服務|帳號|應用程式密碼|多久查一次|不用跳通知的資料夾|垃圾郵件也要通知|已讀狀態同步到信箱|刪除通知時把信移到垃圾桶")]
+    [InlineData("outlook", "信箱服務|程式編號|帳號|Microsoft 帳號|多久查一次|不用跳通知的資料夾|垃圾郵件也要通知|已讀狀態同步到信箱|刪除通知時把信移到垃圾桶")]
     [InlineData("other", "信箱服務|收信主機|網頁版網址|帳號|密碼|多久查一次|不用跳通知的資料夾|垃圾郵件也要通知|已讀狀態同步到信箱|刪除通知時把信移到垃圾桶")]
     public void Fields_ShowWhatEachServiceNeeds(string service, string labels) => Assert.Equal(labels.Split('|'), FieldsShownFor(service).Select(f => f.Label));
 
@@ -26,10 +27,10 @@ public class EmailPluginTests
         var fields = new EmailPlugin().Fields.ToDictionary(f => f.Key);
 
         Assert.Equal("gmail", fields["service"].Default);
-        Assert.Equal([("gmail", "Gmail"), ("icloud", "iCloud"), ("yahoo", "Yahoo"), ("other", "其他")], fields["service"].Choices.Select(c => (c.Value, c.Label)));
+        Assert.Equal([("gmail", "Gmail"), ("icloud", "iCloud"), ("yahoo", "Yahoo"), ("outlook", "Outlook"), ("other", "其他")], fields["service"].Choices.Select(c => (c.Value, c.Label)));
         Assert.True(fields["account"] is { IsRequired: true, IsIdentity: true, Kind: FieldKind.Text });
         Assert.All(fields.Values.Where(f => f.Kind == FieldKind.Secret), f => Assert.True(f.IsRequired));
-        Assert.Equal(4, fields.Values.Count(f => f.Kind == FieldKind.Secret));
+        Assert.Equal(5, fields.Values.Count(f => f.Kind == FieldKind.Secret));
 
         // 不是身分的話，匯入別人改過主機的設定檔，舊密碼會送到他的主機
         Assert.True(fields["host"] is { IsRequired: true, IsIdentity: true, Kind: FieldKind.Text });
@@ -55,8 +56,8 @@ public class EmailPluginTests
     {
         var info = new EmailPlugin().Info;
         Assert.Equal(("email", "電子郵件", "#0F766E"), (info.Id, info.Name, info.AccentColor));
-        Assert.Equal("Gmail、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知。", info.Description);
-        Assert.Equal(new Version(1, 9, 0), info.MinimumHostVersion);
+        Assert.Equal("Gmail、Outlook、iCloud、Yahoo 和其他支援 IMAP 的信箱有新信時跳通知。", info.Description);
+        Assert.Equal(new Version(1, 11, 0), info.MinimumHostVersion);
     }
 
     // 版本只寫在 .csproj。忘了寫的話 .NET 給 1.0.0，所以要確認 .csproj 真的有寫，不能只比版本號
@@ -89,7 +90,7 @@ public class EmailPluginTests
     }
 
     // 每家各有一個密碼欄位，換服務時不會把 Gmail 的密碼送到別家
-    [Theory, InlineData("icloud"), InlineData("yahoo"), InlineData("other")]
+    [Theory, InlineData("icloud"), InlineData("yahoo"), InlineData("outlook"), InlineData("other")]
     public async Task SwitchingService_DoesNotSendTheOldPassword(string service)
     {
         _bench.Secrets = new() { ["gmailPassword"] = "gmail-secret" };
@@ -103,8 +104,7 @@ public class EmailPluginTests
     [Theory]
     [InlineData("https://imap.example.com", "請填收信主機，例如 imap.example.com")]
     [InlineData("imap.example.com:abc", "請填收信主機，例如 imap.example.com")]
-    [InlineData("outlook.office365.com", "還不支援 Outlook.com 和 Microsoft 365")]
-    [InlineData("imap-mail.outlook.com:993", "還不支援 Outlook.com 和 Microsoft 365")]
+    [InlineData("outlook.office365.com", "請在「信箱服務」選 Outlook")]
     public async Task BadHost_IsRefused_BeforeConnecting(string host, string reason)
     {
         _bench.Set("service", "other").Set("host", host);

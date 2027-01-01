@@ -497,18 +497,18 @@ internal sealed class FakeImapServer : IDisposable
         var (from, to) = (new List<uint>(), new List<uint>());
         foreach (var mail in moved)
         {
-            var places = Hides(target) ? Snapshot().Where(f => f.Mails.Any(m => m.GmailId == mail.GmailId)).ToList() : [source];
-            if (Hides(target) && !Hides(source)) _labels[mail.GmailId] = places;
+            var places = IsGmail && Hides(target) ? Snapshot().Where(f => f.Mails.Any(m => m.GmailId == mail.GmailId)).ToList() : [source];
+            if (IsGmail && Hides(target) && !Hides(source)) _labels[mail.GmailId] = places;
             from.Add(mail.Uid);
             to.Add(target.EffectiveUidNext);
             AddCopy(target, mail);
             foreach (var place in places.Where(p => p != target))
             {
                 place.UidNext = place.EffectiveUidNext;
-                place.Mails.RemoveAll(m => m.GmailId == mail.GmailId);
+                place.Mails.RemoveAll(m => IsGmail ? m.GmailId == mail.GmailId : m == mail);
             }
 
-            if (!Hides(source) || Hides(target) || !_labels.TryRemove(mail.GmailId, out var labels)) continue;
+            if (!IsGmail || !Hides(source) || Hides(target) || !_labels.TryRemove(mail.GmailId, out var labels)) continue;
             foreach (var label in labels.Where(f => f != target && (GmailRestoresLabels || f.Attributes.Contains(@"\All")))) AddCopy(label, mail);
         }
 

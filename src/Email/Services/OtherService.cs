@@ -27,9 +27,9 @@ internal sealed class OtherService() : MailService("other", "其他")
     public override MailLogin LoginOf(string account, FieldValues values)
     {
         var (host, port) = MailHost.Parse(values.Text(HostKey)) ?? throw new PluginSignInException("請填收信主機，例如 imap.example.com");
-        if (MailHost.IsOutlook(host)) throw new PluginSignInException("還不支援 Outlook.com 和 Microsoft 365");
+        if (MailHost.IsOutlook(host)) throw new PluginSignInException("請在「信箱服務」選 Outlook");
         return new MailLogin(host, port, account, new PasswordCredential(values.Secret(PasswordKey) ?? ""));
     }
 
-    public override Uri WebOf(FieldValues values) => values.Text(WebKey).Length > 0 ? values.Url(WebKey) : NoWebsite;
+    public override Uri WebOf(string account, FieldValues values) => values.Text(WebKey).Length > 0 ? values.Url(WebKey) : NoWebsite;
 }

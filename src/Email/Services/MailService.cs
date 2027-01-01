@@ -36,6 +36,9 @@ internal abstract class MailService(string key, string label)
 
     public virtual FolderRules Folders => UnmarkedFolders;
 
+    /// <summary>信箱的網頁，清單上方的「打開網頁」用的。null 是看使用者填的網址欄位。</summary>
+    public virtual Uri? Website => null;
+
     /// <summary>主機不收帳號或密碼時，畫面上的原因。</summary>
     public virtual string SignInRefused => MailErrors.SignInRefused;
 
@@ -46,7 +49,7 @@ internal abstract class MailService(string key, string label)
     public abstract MailLogin LoginOf(string account, FieldValues values);
 
     /// <summary>通知的「打開網頁」打開哪裡。不是 https 的話沒有那個按鈕。</summary>
-    public abstract Uri WebOf(FieldValues values);
+    public abstract Uri WebOf(string account, FieldValues values);
 
     /// <summary>加上只有這一家有的規則。</summary>
     public virtual MailSettings Adjust(MailSettings settings, string account, FieldValues values) => settings;
