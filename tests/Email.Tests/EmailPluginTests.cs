@@ -44,6 +44,9 @@ public class EmailPluginTests
         Assert.All(fields.Values.Where(f => f.Kind == FieldKind.Toggle), f => Assert.Empty(f.Default));
         Assert.Equal("主旨前面會加「[垃圾郵件]」。", fields["junk"].Help);
         Assert.Equal("移回收件夾時，信也會移回原本的資料夾。", fields["syncTrash"].Help);
+
+        // Yahoo 的說明頁：有些帳號沒有這個選項，客服也不能開。不寫的話使用者會一直找
+        Assert.Equal("在 Yahoo 的「帳號安全性」頁面產生。有些帳號沒有這個選項，不能用。", fields["yahooPassword"].Help);
         Assert.DoesNotContain(fields.Values, f => (f.Label + f.Help).Contains("Windows", StringComparison.Ordinal));
     }
 

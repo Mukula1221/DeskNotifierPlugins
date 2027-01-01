@@ -56,7 +56,9 @@
 | 有「移動」指令 | 登入前沒有列出來 | 有 | 有 |
 | 會標出垃圾桶和垃圾郵件 | 登入前沒有列出來 | 有 | 沒有列出來 |
 
-- Yahoo 有些帳號[沒有產生應用程式密碼的選項](https://help.yahoo.com/kb/SLN15241.html)，客服也沒辦法開〔查過〕。這種帳號接不了。
+- Yahoo 有些帳號[沒有產生應用程式密碼的選項](https://tw.help.yahoo.com/kb/SLN15241.html)，客服也沒辦法開〔查過〕。這種帳號接不了。剛申請的帳號[通常要等兩週左右](https://support.microsoft.com/en-us/support/known-issues/how-to-add-a-yahoo-imap-account-to-outlook-desktop-without-an-app-password)，這是 2023 年的說明〔查過，沒有更新的資料〕。
+- 留著 Yahoo，設定畫面寫明有些帳號沒有這個選項，版本說明寫還沒實測〔使用者定 1/1〕。
+- Yahoo 不做瀏覽器登入。讀信的權限[要向 Yahoo 申請](https://senders.yahooinc.com/developer/developer-access/)，不能自己在後台打開，換通行碼時還要帶密鑰，公開的程式藏不住〔查過〕。〔Claude 定：Yahoo 沒有核准就做不了〕
 - 用真的帳號試過之後，資料夾名稱或登入方式不對就改。沒有帳號可以試的那一家，版本說明寫「還沒用真的信箱測過」。
 
 ## Outlook

@@ -8,5 +8,5 @@ internal sealed class YahooService() : AppPasswordService("yahoo", "Yahoo")
 
     protected override string PasswordLabel => "應用程式密碼";
 
-    protected override string PasswordHelp => "在 Yahoo 帳號的安全性設定產生。";
+    protected override string PasswordHelp => "在 Yahoo 的「帳號安全性」頁面產生。有些帳號沒有這個選項，不能用。";
 }

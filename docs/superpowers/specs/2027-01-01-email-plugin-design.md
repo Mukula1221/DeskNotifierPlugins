@@ -292,7 +292,7 @@ Mail2000 的每個資料夾各有一份信，所以用「複製到垃圾桶，�
 
 「可安裝插件」小視窗裡要準備的東西：
 
-1. Gmail、Yahoo：應用程式密碼
+1. Gmail、Yahoo：應用程式密碼，有些 Yahoo 帳號不能產生
 2. iCloud：App 專用密碼
 3. 其他信箱：收信主機、帳號和密碼
 4. Outlook.com 和 Microsoft 365 還不支援
