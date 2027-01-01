@@ -7,7 +7,11 @@ namespace DeskNotifier.Plugins.Mail.Rules;
 internal enum SkipReason { Seen, Deleted, Own, TooOld, MovedOld, AlreadyNotified }
 
 internal sealed record RuleContext(
-    string Account, DateTimeOffset Now, DateTimeOffset? LastPollAt, IReadOnlySet<string> RecentMessageIdHashes);
+    string Account, DateTimeOffset Now, DateTimeOffset? LastPollAt, IReadOnlySet<string> RecentMessageIdHashes)
+{
+    /// <summary>垃圾郵件的寄件人和寄出時間常是假的，不能拿來跳過。</summary>
+    public bool IsJunk { get; init; }
+}
 
 internal static class MailRules
 {
@@ -24,11 +28,11 @@ internal static class MailRules
     {
         if (mail.IsSeen) return SkipReason.Seen;
         if (mail.IsDeleted) return SkipReason.Deleted;
-        if (IsOwn(mail.FromAddress, context.Account)) return SkipReason.Own;
+        if (!context.IsJunk && IsOwn(mail.FromAddress, context.Account)) return SkipReason.Own;
         if (mail.ReceivedAt < context.Now - MaxAge) return SkipReason.TooOld;
 
         if (context.LastPollAt is { } last
-            && (mail.ReceivedAt < last - ReceivedTolerance || mail.SentAt < last - SentTolerance))
+            && (mail.ReceivedAt < last - ReceivedTolerance || (!context.IsJunk && mail.SentAt < last - SentTolerance)))
         {
             return SkipReason.MovedOld;
         }

@@ -24,20 +24,22 @@ internal static class MailContent
     /// <param name="text">抓到的文字段落。沒有文字段落時是 null。</param>
     /// <param name="mail">是哪一封，下載附件時用。</param>
     /// <param name="messageId">信搬走之後用這個找，沒有是 null。</param>
+    /// <param name="isJunk">垃圾郵件：只給純文字，看得到連結真正的網址，附件只列出來不能下載。</param>
     /// <exception cref="FormatException">HTML 轉不成文字，例如巢狀太深。</exception>
-    public static MailBody? Create(MailStructure structure, FetchedText? text, TrackedMail mail, string? messageId)
+    public static MailBody? Create(MailStructure structure, FetchedText? text, TrackedMail mail, string? messageId, bool isJunk = false)
     {
         var (body, plainText, format, isCut) = ("", "", ContentFormat.PlainText, false);
         if (text is not null && structure.Text is { IsHtml: true })
         {
-            if (TryMarkdown(text.Text) is { } converted)
+            var converted = TryMarkdown(text.Text);
+            if (converted is not null && !isJunk)
             {
                 (body, plainText, format, isCut) = (converted.Markdown, converted.PlainText, ContentFormat.Markdown, converted.IsTruncated);
             }
             else
             {
                 var plain = HtmlToPlainText(text.Text);
-                (body, plainText) = (plain, plain);
+                (body, plainText) = (plain, converted?.PlainText ?? plain);
             }
         }
         else if (text is not null && structure.Text is not null)
@@ -48,7 +50,7 @@ internal static class MailContent
 
         var content = new MessageContent(body, format)
         {
-            Attachments = [.. structure.Attachments.Select(a => new ContentAttachment(a.Name, a.Size)
+            Attachments = [.. structure.Attachments.Select(a => isJunk ? new ContentAttachment(a.Name, a.Size) : new ContentAttachment(a.Name, a.Size)
             {
                 Reference = new MailFile(mail, messageId, a).Reference, Checksum = a.Md5 is { } md5 ? new ContentChecksum("MD5", md5) : null,
             })],

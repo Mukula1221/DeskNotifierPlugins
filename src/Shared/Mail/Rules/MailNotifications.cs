@@ -8,6 +8,7 @@ namespace DeskNotifier.Plugins.Mail.Rules;
 internal static class MailNotifications
 {
     public static readonly NotificationKind Kind = new("封", "新信");
+    public static readonly NotificationKind JunkKind = new("封", "垃圾郵件");
 
     /// <summary>系統通知第二行最多幾個字，超過的加「…」。</summary>
     public const int PreviewLength = 100;
@@ -15,13 +16,14 @@ internal static class MailNotifications
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
 
     /// <summary>標題是寄件者的名稱和 email，內文是主旨。內文開頭等抓到信件內容再用 <see cref="WithContent"/> 加。</summary>
-    public static NotificationItem Create(string id, MailSummary mail, Uri openUri)
+    public static NotificationItem Create(string id, MailSummary mail, Uri openUri, bool isJunk = false)
     {
         var title = SenderText.Create(mail.FromName, mail.FromAddress);
         var subject = string.IsNullOrWhiteSpace(mail.Subject) ? "（沒有主旨）" : mail.Subject;
+        if (isJunk) subject = $"[垃圾郵件] {subject}";
 
         // IsCatchUp 在這裡一律 false，PollingNotifierPlugin 會依補漏的階段蓋掉
-        return new NotificationItem(id, title, subject, mail.SentAt ?? mail.ReceivedAt, openUri, Kind, false);
+        return new NotificationItem(id, title, subject, mail.SentAt ?? mail.ReceivedAt, openUri, isJunk ? JunkKind : Kind, false);
     }
 
     /// <summary>

@@ -15,6 +15,9 @@ internal sealed record MailSettings(string Account, IReadOnlyCollection<string> 
     /// <summary>收件匣裡，在 Gmail 這幾個分頁的信不跳，例如 promotions。</summary>
     public IReadOnlyList<string> SkippedTabs { get; init; } = [];
 
+    /// <summary>垃圾郵件也要跳。</summary>
+    public bool IncludesJunk { get; init; }
+
     public Uri OpenUriFor(MailSummary mail, bool isJunk) => OpenUriOf?.Invoke(mail, isJunk) ?? OpenUri;
 }
 
@@ -23,7 +26,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
 {
     public const int MaxNewPerFolder = 200;
 
-    private sealed record FoundMail(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash, string? MessageId);
+    private sealed record FoundMail(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash, string? MessageId, bool IsJunk);
 
     /// <summary>這一輪的第一個指令（列資料夾）成功時呼叫。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
     public Action? OnListed { get; init; }
@@ -39,6 +42,8 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
 
         // 同一封信在好幾個資料夾時只跳先查到的，分頁也只看收件匣，所以收件匣要最先查
         List<MailFolder> watched = [.. FolderSelection.Watched(all, settings.SkippedFolders, settings.Folders).OrderByDescending(f => f.Role == FolderRole.Inbox)];
+        var junk = settings.IncludesJunk ? FolderSelection.Junk(all, settings.Folders) : null;
+        if (junk is not null) watched.Add(junk);
         var now = time.GetUtcNow();
         var previous = Checkpoint.Parse(checkpoint);
         var positions = new Dictionary<string, FolderPosition>();
@@ -65,6 +70,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         foreach (var folder in watched)
         {
             previous.Folders.TryGetValue(folder.FullName, out var last);
+            var isJunk = folder == junk;
             var path = FolderSelection.DisplayPath(folder, all);
 
             var position = await PositionOfAsync(folder, all, ct);
@@ -118,7 +124,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 var tracked = new TrackedMail(folder.FullName, position.UidValidity, mail.Uid);
                 if (movedHere.Contains(tracked)) continue;
 
-                var reason = MailRules.Check(mail, context);
+                var reason = MailRules.Check(mail, isJunk ? context with { IsJunk = true } : context);
                 var hash = MailRules.HashMessageId(mail.MessageId);
 
                 // 過濾規則把同一封信複製到兩個資料夾時，只跳先查到的
@@ -127,8 +133,8 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 switch (reason)
                 {
                     case null:
-                        var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUriFor(mail, isJunk: false));
-                        fresh.Add(new FoundMail(item, mail.ReceivedAt, tracked, hash, mail.MessageId));
+                        var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUriFor(mail, isJunk), isJunk);
+                        fresh.Add(new FoundMail(item, mail.ReceivedAt, tracked, hash, mail.MessageId, isJunk));
                         break;
                     case SkipReason.MovedOld or SkipReason.AlreadyNotified:
                         moved++;
@@ -164,7 +170,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         }
 
         var (kept, readElsewhere, deletedElsewhere) = await CheckTrackedAsync(previous, watched, unavailable, ct);
-        var contents = await LoadContentsAsync([.. found.Select(f => (f.Tracked, f.MessageId))], ct);
+        var contents = await LoadContentsAsync(found, ct);
         var sorted = found
             .Select(f => contents.TryGetValue(f.Tracked.Id, out var content) ? f with { Item = MailNotifications.WithContent(f.Item, content.Content, content.PlainText) } : f)
             .OrderBy(f => f.ReceivedAt)
@@ -183,7 +189,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
     }
 
     // 只抓要跳的信。抓不到或轉不出來的那一封不帶內文，其他照常
-    private async Task<Dictionary<string, MailBody>> LoadContentsAsync(IReadOnlyList<(TrackedMail Tracked, string? MessageId)> mails, CancellationToken ct)
+    private async Task<Dictionary<string, MailBody>> LoadContentsAsync(IReadOnlyList<FoundMail> mails, CancellationToken ct)
     {
         var contents = new Dictionary<string, MailBody>();
         var maxBytes = mails.Count <= MailContent.ManyMails ? MailContent.NormalBytes : MailContent.CatchUpBytes;
@@ -191,7 +197,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         foreach (var group in mails.GroupBy(m => m.Tracked.Folder))
         {
             var structures = await server.GetStructuresAsync(group.Key, [.. group.Select(m => m.Tracked.Uid)], ct);
-            foreach (var (mail, messageId) in group)
+            foreach (var (mail, messageId, isJunk) in group.Select(m => (m.Tracked, m.MessageId, m.IsJunk)))
             {
                 if (structures is null || !structures.TryGetValue(mail.Uid, out var structure))
                 {
@@ -216,7 +222,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
 
                 try
                 {
-                    if (MailContent.Create(structure, text, mail, messageId) is { } content) contents[mail.Id] = content;
+                    if (MailContent.Create(structure, text, mail, messageId, isJunk) is { } content) contents[mail.Id] = content;
                 }
                 catch (FormatException)
                 {
