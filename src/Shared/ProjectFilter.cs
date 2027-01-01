@@ -3,7 +3,7 @@ using DeskKit.Forms;
 
 namespace DeskNotifier.Plugins;
 
-/// <summary>設定欄位「專案」：全部、只有勾選的、除了勾選的。勾了群組，底下的專案和以後新建的都算。</summary>
+/// <summary>設定欄位「專案」：全部、只有指定的、除了指定的。選了群組，底下的專案和以後新建的都算。</summary>
 internal sealed class ProjectFilter
 {
     private const string ModeKey = "projects";
@@ -16,13 +16,13 @@ internal sealed class ProjectFilter
     private ProjectFilter(bool onlyChosen, IReadOnlyList<string> chosen) => (_onlyChosen, _chosen) = (onlyChosen, chosen);
 
     /// <param name="label">欄位名稱，例如「專案」。</param>
-    /// <param name="noun">接在「勾選的」後面的詞，例如「專案」「 repo」。</param>
+    /// <param name="noun">接在「指定的」後面的詞，例如「專案」「 repo」。</param>
     public static IReadOnlyList<SettingField> Fields(string label, string noun) =>
     [
         new(ModeKey, label, FieldKind.Choice)
         {
             IsRequired = true, Default = "all",
-            Choices = [new("all", "全部"), new("only", $"只有勾選的{noun}"), new("except", $"除了勾選的{noun}")],
+            Choices = [new("all", "全部"), new("only", $"只有指定的{noun}"), new("except", $"除了指定的{noun}")],
         },
         new(OnlyKey, $"要通知的{noun}", FieldKind.MultiChoice) { IsRequired = true, LoadsChoices = true, VisibleWhen = new(ModeKey, "only") },
         new(ExceptKey, $"不通知的{noun}", FieldKind.MultiChoice) { LoadsChoices = true, VisibleWhen = new(ModeKey, "except") },

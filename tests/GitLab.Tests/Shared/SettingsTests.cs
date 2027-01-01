@@ -54,11 +54,11 @@ public class SettingsTests
 
         Assert.Equal(["projects", "onlyProjects", "exceptProjects"], fields.Select(f => f.Key));
         Assert.Equal(("專案", "all", true), (fields[0].Label, fields[0].Default, fields[0].IsRequired));
-        Assert.Equal(["全部", "只有勾選的專案", "除了勾選的專案"], fields[0].Choices.Select(c => c.Label));
+        Assert.Equal(["全部", "只有指定的專案", "除了指定的專案"], fields[0].Choices.Select(c => c.Label));
         Assert.Equal(new FieldCondition("projects", "only"), fields[1].VisibleWhen);
         Assert.Equal(new FieldCondition("projects", "except"), fields[2].VisibleWhen);
 
-        // 選了「只有勾選的」卻一個都沒勾，就什麼都收不到，所以不給存
+        // 選了「只有指定的」卻一個都沒選，就什麼都收不到，所以不給存
         Assert.True(fields[1].IsRequired);
         Assert.False(fields[2].IsRequired);
         Assert.All(fields.Skip(1), f => Assert.True(f.LoadsChoices && ProjectFilter.Owns(f.Key)));

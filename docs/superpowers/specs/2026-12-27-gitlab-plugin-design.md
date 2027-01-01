@@ -135,7 +135,7 @@ GitLab 的 Custom 還有幾項插件做不到，因為待辦和動態都沒有�
 - `GET /events?scope=all` 一次就能看所有專案，但固定只給最新 20 筆，13.0 到最新版都一樣〔查過：[`event_collection.rb`](https://gitlab.com/gitlab-org/gitlab/-/blob/master/app/models/event_collection.rb)〕。所以離線一晚上之後要逐個專案補。
 - 找有動靜的專案用 `GET /projects?membership=true&last_activity_after=…`，時間往前多抓 1 小時。GitLab 的專案活動時間最多會慢 1 小時才更新〔查過：[專案 API](https://docs.gitlab.com/api/projects/)〕。
 - 「修好」的意思是這次成功、同一個分支的上一次失敗。查到成功時再問上一次的結果。
-- 「要通知的事」裡動態那幾項全部沒勾時，不查動態。Pipeline 兩項都沒勾時，不查 pipeline。
+- 「要通知的事」裡動態那幾項全部關掉時，不查動態。Pipeline 兩項都關掉時，不查 pipeline。
 
 ## 新舊版本
 
@@ -188,7 +188,7 @@ GitLab 的 Custom 還有幾項插件做不到，因為待辦和動態都沒有�
 3. 對方在 MR 留言、在留言裡 `@你`：各跳一則，內文是留言的開頭。
 4. 在 GitLab 把那個待辦按成完成：下一輪 Desk Notifier 的那一則變成已讀。
 5. 把專案設成 Watch，對方開一個跟你無關的 issue：會跳。改成 Participate，等 10 分鐘，再開一個：不跳。
-6. 在插件取消勾選「留言」，對方再留言：不跳。
-7. 「專案」選「除了勾選的」，勾那個專案，對方再請你 review：不跳。
+6. 在插件關掉「留言」，對方再留言：不跳。
+7. 「專案」選「除了指定的」，打開那個專案，對方再請你 review：不跳。
 8. 推一個會失敗的 commit：跳「pipeline 失敗」。修好再推：跳「修好了」。
 9. 關掉 Desk Notifier，請對方做兩三件事，再打開：漏掉的補進清單。
