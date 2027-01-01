@@ -17,6 +17,9 @@ internal interface IMailServer : IDisposable
     // 只回傳 UID >= fromUid 的，最多 limit 封（UID 最大的那幾封），UID 由小到大
     Task<IReadOnlyList<MailSummary>> FetchNewAsync(string folder, uint fromUid, int limit, CancellationToken ct);
 
+    // 這幾封裡哪些在 Gmail 的這幾個分頁，tabs 是搜尋用的名稱，例如 promotions。主機拒絕時回傳 null
+    Task<IReadOnlySet<uint>?> FindInTabsAsync(string folder, IReadOnlyCollection<uint> uids, IReadOnlyList<string> tabs, CancellationToken ct);
+
     // 資料夾不存在或打不開時回傳 null。找不到的 UID 不在 States 裡
     Task<FolderStates?> GetStatesAsync(string folder, IReadOnlyCollection<uint> uids, CancellationToken ct);
 

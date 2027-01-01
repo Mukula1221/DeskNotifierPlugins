@@ -82,6 +82,7 @@ public sealed class EmailPlugin : MailPlugin
         return new MailSettings(account, values.List(SkipFoldersKey), web)
         {
             Folders = service.Folders,
+            SkippedTabs = service == MailServices.Gmail ? [.. SkipTabs.Choices.Select(c => c.Value).Intersect(values.List(SkipTabs.Key))] : [],
             OpenUriOf = service == MailServices.Gmail ? (mail, isJunk) => GmailAddress.Of(account, mail, isJunk) : null,
         };
     }

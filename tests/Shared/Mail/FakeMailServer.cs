@@ -110,6 +110,22 @@ internal sealed class FakeMailbox
         }
     }
 
+    private readonly Dictionary<(string Folder, uint Uid), string[]> _tabs = [];
+
+    /// <summary>主機不讓插件問信在哪個分頁。</summary>
+    public bool RefusesTabs { get; set; }
+
+    /// <summary>這封信在 Gmail 的哪幾個分頁，例如 promotions。</summary>
+    public void SetTabs(string folder, uint uid, params string[] tabs)
+    {
+        lock (_gate) _tabs[(folder, uid)] = tabs;
+    }
+
+    internal IReadOnlySet<uint>? FindInTabs(string folder, IReadOnlyCollection<uint> uids, IReadOnlyList<string> tabs)
+    {
+        lock (_gate) return RefusesTabs ? null : uids.Where(uid => _tabs.GetValueOrDefault((folder, uid), []).Any(tabs.Contains)).ToHashSet();
+    }
+
     public bool IsSeen(string folder, uint uid)
     {
         lock (_gate) return Find(folder)!.Mails.Single(m => m.Uid == uid).IsSeen;
@@ -329,6 +345,12 @@ internal sealed class FakeMailServer(FakeMailbox mailbox, int number) : IMailSer
     {
         await EnterAsync("FetchNew", $"{folder} {fromUid} {limit}", ct);
         return mailbox.FetchNew(folder, fromUid, limit);
+    }
+
+    public async Task<IReadOnlySet<uint>?> FindInTabsAsync(string folder, IReadOnlyCollection<uint> uids, IReadOnlyList<string> tabs, CancellationToken ct)
+    {
+        await EnterAsync("FindInTabs", $"{folder} {string.Join(",", uids)} {string.Join(",", tabs)}", ct);
+        return mailbox.FindInTabs(folder, uids, tabs);
     }
 
     public async Task<FolderStates?> GetStatesAsync(string folder, IReadOnlyCollection<uint> uids, CancellationToken ct)

@@ -12,6 +12,9 @@ internal sealed record MailSettings(string Account, IReadOnlyCollection<string> 
     /// <summary>每封信的網址不一樣時用這個，第二個參數是不是垃圾郵件。null 代表都用 <see cref="OpenUri"/>。</summary>
     public Func<MailSummary, bool, Uri>? OpenUriOf { get; init; }
 
+    /// <summary>收件匣裡，在 Gmail 這幾個分頁的信不跳，例如 promotions。</summary>
+    public IReadOnlyList<string> SkippedTabs { get; init; } = [];
+
     public Uri OpenUriFor(MailSummary mail, bool isJunk) => OpenUriOf?.Invoke(mail, isJunk) ?? OpenUri;
 }
 
@@ -19,6 +22,8 @@ internal sealed record MailSettings(string Account, IReadOnlyCollection<string> 
 internal sealed class MailPoller(IMailServer server, MailSettings settings, TimeProvider time, Action<string> log)
 {
     public const int MaxNewPerFolder = 200;
+
+    private sealed record FoundMail(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash, string? MessageId);
 
     /// <summary>這一輪的第一個指令（列資料夾）成功時呼叫。插件靠它判斷沿用的連線是不是一開始就斷了。</summary>
     public Action? OnListed { get; init; }
@@ -31,7 +36,9 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         var all = await server.ListFoldersAsync(ct);
         OnListed?.Invoke();
 
-        var watched = FolderSelection.Watched(all, settings.SkippedFolders, settings.Folders);
+
+        // 同一封信在好幾個資料夾時只跳先查到的，分頁也只看收件匣，所以收件匣要最先查
+        List<MailFolder> watched = [.. FolderSelection.Watched(all, settings.SkippedFolders, settings.Folders).OrderByDescending(f => f.Role == FolderRole.Inbox)];
         var now = time.GetUtcNow();
         var previous = Checkpoint.Parse(checkpoint);
         var positions = new Dictionary<string, FolderPosition>();
@@ -47,7 +54,8 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
         }
 
         var context = new RuleContext(settings.Account, now, previous.LastPollAt, previous.RecentMessageIdHashes.ToHashSet());
-        var found = new List<(NotificationItem Item, DateTimeOffset ReceivedAt, TrackedMail Tracked, string? Hash, string? MessageId)>();
+        var found = new List<FoundMail>();
+        var skippedHashes = new List<string>();
         var hashesThisPoll = new HashSet<string>();
 
         // 復原通知時移回來的信，在原本的資料夾是新的編號，不是新信
@@ -103,6 +111,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 log($"{path}：新信超過 {MaxNewPerFolder} 封，只看最新的 {MaxNewPerFolder} 封，跳過較舊的最多 {mails[0].Uid - from} 封");
             }
 
+            var fresh = new List<FoundMail>();
             var (moved, tooOld) = (0, 0);
             foreach (var mail in mails)
             {
@@ -119,7 +128,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
                 {
                     case null:
                         var item = MailNotifications.Create(tracked.Id, mail, settings.OpenUriFor(mail, isJunk: false));
-                        found.Add((item, mail.ReceivedAt, tracked, hash, mail.MessageId));
+                        fresh.Add(new FoundMail(item, mail.ReceivedAt, tracked, hash, mail.MessageId));
                         break;
                     case SkipReason.MovedOld or SkipReason.AlreadyNotified:
                         moved++;
@@ -133,6 +142,22 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             if (moved > 0) log($"{path}：跳過 {moved} 封搬來的舊信");
             if (tooOld > 0) log($"{path}：跳過 {tooOld} 封 30 天前的信");
 
+            if (folder.Role == FolderRole.Inbox && settings.SkippedTabs.Count > 0 && fresh.Count > 0)
+            {
+                if (await server.FindInTabsAsync(folder.FullName, [.. fresh.Select(f => f.Tracked.Uid)], settings.SkippedTabs, ct) is { } inTabs)
+                {
+                    // 記住這幾封，在標籤裡看到時才不會又跳出來
+                    skippedHashes.AddRange(fresh.Where(f => inTabs.Contains(f.Tracked.Uid)).Select(f => f.Hash).OfType<string>());
+                    var skipped = fresh.RemoveAll(f => inTabs.Contains(f.Tracked.Uid));
+                    if (skipped > 0) log($"{path}：跳過 {skipped} 封不用跳通知的分頁");
+                }
+                else
+                {
+                    log($"{path}：問不到信在哪個分頁，全部照跳");
+                }
+            }
+
+            found.AddRange(fresh);
             // FETCH 和 STATUS 之間才到的信也讀到了，位置要跟著往後，不然下一輪會再跳一次
             var fetchedNext = mails.Count > 0 ? mails[^1].Uid + 1 : 0;
             positions[folder.FullName] = new FolderPosition(position.UidValidity, Math.Max(next, fetchedNext));
@@ -149,7 +174,7 @@ internal sealed class MailPoller(IMailServer server, MailSettings settings, Time
             now,
             positions,
             [.. kept, .. sorted.Select(f => f.Tracked)],
-            [.. previous.RecentMessageIdHashes, .. sorted.Select(f => f.Hash).OfType<string>()])
+            [.. previous.RecentMessageIdHashes, .. skippedHashes, .. sorted.Select(f => f.Hash).OfType<string>()])
         {
             Moves = previous.Moves,
             Cleared = previous.Cleared,

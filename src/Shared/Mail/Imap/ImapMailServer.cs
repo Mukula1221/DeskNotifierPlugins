@@ -170,6 +170,28 @@ internal sealed class ImapMailServer : IMailServer
         ];
     }
 
+    public async Task<IReadOnlySet<uint>?> FindInTabsAsync(string folder, IReadOnlyCollection<uint> uids, IReadOnlyList<string> tabs, CancellationToken ct)
+    {
+        try
+        {
+            var target = await _client.GetFolderAsync(folder, ct);
+            if (!target.IsOpen) await target.OpenAsync(FolderAccess.ReadOnly, ct);
+
+            var found = new HashSet<uint>();
+            foreach (var tab in tabs)
+            {
+                var query = SearchQuery.Uids(IdsOf(uids)).And(SearchQuery.GMailRawSearch($"category:{tab}"));
+                found.UnionWith((await target.SearchAsync(query, ct)).Select(uid => uid.Id));
+            }
+
+            return found;
+        }
+        catch (Exception error) when (IsFolderProblem(error))
+        {
+            return null;
+        }
+    }
+
     public async Task<FolderStates?> GetStatesAsync(
         string folder, IReadOnlyCollection<uint> uids, CancellationToken ct)
     {

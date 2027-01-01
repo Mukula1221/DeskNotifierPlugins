@@ -18,8 +18,11 @@ internal sealed class Bench
         ["service"] = "gmail", ["account"] = Account, ["interval"] = "1", ["skipTabs"] = "[]", ["skipFolders"] = "[]",
     };
 
-    public Bench()
+    /// <param name="labelFirst">主機把這個資料夾列在收件匣前面。</param>
+    public Bench(string? labelFirst = null)
     {
+        if (labelFirst is not null) Mailbox.AddFolder(labelFirst);
+        Mailbox.AddFolder("INBOX", FolderRole.Inbox);
         Plugin = new EmailPlugin(port =>
         {
             Ports.Add(port);
@@ -27,7 +30,7 @@ internal sealed class Bench
         }, Time);
     }
 
-    public FakeMailbox Mailbox { get; } = new FakeMailbox().AddFolder("INBOX", FolderRole.Inbox);
+    public FakeMailbox Mailbox { get; } = new();
 
     public FakeTimeProvider Time { get; } = new(Start);
 
